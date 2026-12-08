@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.1.0-beta</Version>
+    <AssemblyVersion>0.1.0.0</AssemblyVersion>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Authors>tarutaru247</Authors>
+    <Product>YMM4 with AI</Product>
+    <Ymm4Directory Condition="'$(Ymm4Directory)' == ''">$(MSBuildProjectDirectory)/../YukkuriMovieMaker_v4_Lite</Ymm4Directory>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="YukkuriMovieMaker" HintPath="$(Ymm4Directory)/YukkuriMovieMaker.dll" Private="false" />
+    <Reference Include="YukkuriMovieMaker.Plugin" HintPath="$(Ymm4Directory)/YukkuriMovieMaker.Plugin.dll" Private="false" />
+    <Reference Include="YukkuriMovieMaker.Controls" HintPath="$(Ymm4Directory)/YukkuriMovieMaker.Controls.dll" Private="false" />
+    <Reference Include="ReactiveProperty.Core" HintPath="$(Ymm4Directory)/ReactiveProperty.Core.dll" Private="false" />
+  </ItemGroup>
+</Project>
