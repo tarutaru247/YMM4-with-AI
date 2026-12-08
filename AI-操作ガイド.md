@@ -11,7 +11,7 @@
 
 ## 操作先と接続
 
-`Invoke-Ymm4.ps1` をYMM4と同じWindowsホスト・ユーザーの PowerShell 7.4 以降で実行する。`Ymm4Directory` はユーザーが指定した `YukkuriMovieMaker.exe` のあるフォルダ。接続はローカルの名前付きパイプを使い、認証トークンはスクリプトが扱う。
+`Invoke-Ymm4.ps1` をYMM4と同じWindowsホスト・ユーザーの PowerShell 7.4 以降で実行する。`Ymm4Directory` は `YukkuriMovieMaker.exe` のあるフォルダ（`.ymme` で `user\plugin\Ymm4WithAI` に導入された `Invoke-Ymm4.ps1` を使う場合は自動検出されるため省略可）。接続はローカルの名前付きパイプを使い、認証トークンはスクリプトが扱う。
 
 ```powershell
 $ymmArgs = @{ Ymm4Directory = 'D:\Apps\YukkuriMovieMaker4' }

@@ -28,7 +28,14 @@ param(
     [int]$ProcessId,
 
     [ValidateNotNullOrEmpty()]
-    [string]$Ymm4Directory = (Join-Path $PSScriptRoot 'YukkuriMovieMaker_v4_Lite'),
+    [string]$Ymm4Directory = $(
+        $parent3 = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
+        if ($parent3 -and (Test-Path -LiteralPath (Join-Path $parent3 'YukkuriMovieMaker.exe') -PathType Leaf)) {
+            $parent3
+        } else {
+            Join-Path $PSScriptRoot 'YukkuriMovieMaker_v4_Lite'
+        }
+    ),
 
     [ValidateRange(0, [int]::MaxValue)]
     [int]$Frame,
