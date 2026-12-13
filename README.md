@@ -56,6 +56,8 @@ YMM4 を終了し、配布 ZIP（またはクローンしたリポジトリ）�
 
 ## ライセンス
 
+[クリエイターライセンスの初回購入・更新のご案内](https://tarutaru247.net/ymm4-with-ai/#purchase)（1年間 6,000円・税込、自動更新なし）。購入前に[無償利用の範囲と対象条件](https://tarutaru247.net/ymm4-with-ai/terms)をご確認ください。
+
 現在配布している本ソフトウェア（v0.1.0-beta ライセンス改定版および今後のバージョン）には[新ライセンス](LICENSE)を適用します。Copyright (c) 2026 tarutaru247
 
 - 無償利用の範囲や有料ライセンスの条件など、詳細は [LICENSE](LICENSE) 全文をご確認ください。
