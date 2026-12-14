@@ -15,6 +15,12 @@ internal static class BridgeCommands
         {
             ["status"] = new(null, "Get the YMM4 process and protocol versions.", []),
             ["capabilities"] = new(null, "Get command descriptions, PowerShell arguments and current permissions.", []),
+            ["wait-instruction"] = new(null, "Wait for the next user instruction sent from the YMM4 'with AI チャット' panel (long-polling).", [], ["TimeoutSeconds"],
+                Notes: "Returns { received, timedOut, instruction }. Claims the next pending instruction as received. Reply with in-progress when work starts. Pass TimeoutSeconds=0 to poll without waiting."),
+            ["instructions"] = new(null, "List user instructions sent from the YMM4 'with AI チャット' panel.", [], ["PendingOnly"],
+                Notes: "Pass PendingOnly=$true to list only unclaimed pending instructions."),
+            ["reply-instruction"] = new(null, "Send a progress update or completion reply back to the YMM4 'with AI チャット' panel.", ["InstructionId", "Text"], ["Status"],
+                Notes: "Status can be completed (default), in-progress, or failed."),
             ["timeline"] = new(BridgePermission.ReadTimeline, "Read up to 50 items and hidden layer indices from the active timeline.", [], ["Offset"],
                 Notes: "Use the returned itemCount and your current Offset to request further pages."),
             ["characters"] = new(BridgePermission.ReadTimeline, "List registered YMM4 characters available as speakers.", []),
@@ -29,7 +35,7 @@ internal static class BridgeCommands
             ["add-media"] = new(BridgePermission.EditTimeline, "Import a local image, video, or audio file.", ["Frame", "Layer", "FilePath"], ["Length", "Properties"],
                 Notes: "Omit Length to use the duration selected by YMM4."),
             ["add-voice"] = new(BridgePermission.EditTimeline, "Synthesize and add a voice item using an existing or cloned character.", ["CharacterName", "Frame", "Layer", "Text"], ["Hatsuon", "Properties"],
-                Notes: "Length is determined by the synthesized voice audio. Existing characters can be used as speakers without enabling EditCharacters."),
+                Notes: "Text is the displayed subtitle. Supply Hatsuon separately for a custom reading. Length is determined by the synthesized voice audio. Existing characters can be used as speakers without enabling EditCharacters."),
             ["add-item"] = new(BridgePermission.EditTimeline, "Add a native YMM4 item (shape, effect, group, transition, scene, framebuffer, tachie, or face).", ["Kind", "Frame", "Layer"], ["Length", "ShapeType", "TransitionType", "CharacterName", "SceneName", "Properties"],
                 Notes: "Kind must be one of: shape, effect, group, transition, scene, framebuffer, tachie, face. Use plugins to inspect ShapeType/TransitionType names and parameter keys."),
             ["add-effect"] = new(BridgePermission.EditTimeline, "Attach a video or audio effect to an item.", ["ItemId", "EffectName"], ["EffectTarget", "Properties"],
@@ -37,8 +43,8 @@ internal static class BridgeCommands
             ["set-effect"] = new(BridgePermission.EditTimeline, "Update properties or enabled state of an attached effect by zero-based index.", ["ItemId", "EffectIndex", "Properties"], ["EffectTarget"]),
             ["remove-effect"] = new(BridgePermission.EditTimeline, "Remove an attached effect by zero-based index.", ["ItemId", "EffectIndex"], ["EffectTarget"]),
             ["set-text"] = new(BridgePermission.EditTimeline, "Change the text of an existing text item.", ["ItemId", "Text"]),
-            ["set-voice"] = new(BridgePermission.EditTimeline, "Change the serif or hatsuon of an existing voice item and regenerate its audio.", ["ItemId"], ["Text", "Hatsuon"],
-                Notes: "Specify at least one of Text or Hatsuon."),
+            ["set-voice"] = new(BridgePermission.EditTimeline, "Update an existing VoiceItem in place. For pronunciation-only corrections, supply Hatsuon and omit Text to preserve subtitles.", ["ItemId"], ["Text", "Hatsuon"],
+                Notes: "Read get-item properties.serif (subtitle) and properties.hatsuon (pronunciation). Replace only the requested part of the full pronunciation. Do not hide or recreate the subtitle. Text alone regenerates pronunciation. Supply both to change spelling while keeping the original pronunciation. Audio is resynthesized and length may change."),
             ["set-item"] = new(BridgePermission.EditTimeline, "Update visual, text, jimaku, audio, shape, transition, group, effect, or framebuffer properties of an item.", ["ItemId", "Properties"],
                 Notes: "Properties is a key-value map. For ShapeItem/EffectItem/TransitionItem, shapeType/transitionType and parameter properties from plugins are also accepted."),
             ["move"] = new(BridgePermission.EditTimeline, "Move an item to the given frame and timeline layer.", ["ItemId", "Frame", "Layer"]),
@@ -74,11 +80,15 @@ internal static class BridgeCommands
             ["EffectIndex"] = new { type = "integer", minimum = 0, description = "Zero-based index in the target effect list." },
             ["CharacterName"] = new { type = "string", description = "Exact name of a YMM4 character (from characters)." },
             ["NewName"] = new { type = "string", description = "Optional name for a cloned character." },
-            ["Hatsuon"] = new { type = "string", maxLength = 4096, description = "Optional pronunciation string for a voice item." },
+            ["Hatsuon"] = new { type = "string", maxLength = 4096, description = "Full pronunciation for the entire VoiceItem, not just the corrected word. With set-voice, omit Text to keep the original subtitle." },
             ["Properties"] = new { type = "object", description = "Key-value map of properties to apply to an item, effect, or cloned character. Colors accept #RRGGBB or #AARRGGBB." },
             ["ItemId"] = new { type = "uuid", description = "ID returned by this running bridge. Refresh item IDs after reopening or changing the timeline." },
             ["FilePath"] = new { type = "string", description = "Absolute path on a local drive." },
-            ["Offset"] = new { type = "integer", minimum = 0, @default = 0, description = "Number of items to skip when reading the timeline." }
+            ["Offset"] = new { type = "integer", minimum = 0, @default = 0, description = "Number of items to skip when reading the timeline." },
+            ["InstructionId"] = new { type = "uuid", description = "ID of an instruction received from wait-instruction or instructions." },
+            ["TimeoutSeconds"] = new { type = "integer", minimum = 0, maximum = 300, @default = 30, description = "Maximum seconds for wait-instruction to wait before returning timedOut=true." },
+            ["PendingOnly"] = new { type = "boolean", @default = false, description = "When true, instructions returns only unclaimed pending instructions." },
+            ["Status"] = new { type = "string", description = "Reply status for reply-instruction: completed (default), in-progress, or failed." }
         };
 
     public static bool TryGet(string command, out CommandInfo? info) => Commands.TryGetValue(command, out info);

@@ -1,5 +1,14 @@
+/YukkuriMovieMaker_v4_Lite/
+/.ymm4-update/
 **/bin/
 **/obj/
+/.ymm4-demo/
+/agent_rule.md
+/gemini_rule.md
+/Show-Ymm4Demo.ps1
+/Export-Ymm4Video.ps1
+/release/
+/agent_log.md
 .vs/
 *.user
 *.token

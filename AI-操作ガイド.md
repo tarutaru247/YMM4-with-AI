@@ -1,64 +1,51 @@
-# AI向け YMM4 with AI 操作ガイド
+# YMM4 with AI 操作ガイド
 
-## 人とAIの共同編集
+## 指示を受けたら
 
-ユーザーとAIが**ユーザーの画面に表示されている同じYMM4を一緒に操作する**前提で使う。
+[AI-編集ルール.md](AI-編集ルール.md) に利用者が定めた役割分担と制作方針がある。最初に読む。ユーザーの直接指示を優先し、操作仕様は本ガイドと参照先で確認する。操作手順を編集ルールに書き足さない。
 
-- 基本はユーザーが起動して表示しているYMM4に接続する。隔離デスクトップ等でユーザーの画面に表示できない環境ではAIから起動を試さず、ユーザーに起動（および更新確認の対応）を依頼する。起動を試して表示されない・すぐ閉じる場合も方法を変えて繰り返さない。
-- `status.result.editorWindowVisible` が `true` かつユーザーの画面に表示されている状態で編集を始める。
-- 後から人間がYMM4上で文字・色・配置を直接修正できるよう、テロップ・字幕・図形・枠・エフェクト・グループ制御などは外部画像に焼き込まず、可能な限りYMM4内の機能で構築する。ただし役割分担は利用者次第であり、[AI-編集ルール.md](AI-編集ルール.md) やユーザーからの直接指示がある場合はそちらを優先する（ユーザーから依頼された場合は [AI-編集ルール.md](AI-編集ルール.md) を更新してよい）。
-- AIの処理が終わってもYMM4を終了しない。ユーザーが途中で操作・プロジェクト切替を行った後は、`timeline` を取り直す。
+既存の修正では、対象の `kind` と変更したい要素を分け、同じ `itemId` の該当項目だけを変える。指示されていない字幕・装飾・配置を作り直さない。
 
-## 操作先と接続
+**読みだけを直す場合**は `VoiceItem` の `get-item` で `result.properties.hatsuon` を取得し、該当箇所だけ直した発音全文を `set-voice -ItemId … -Hatsuon …` に渡す。`-Text` は省略する。字幕をかなに変える、非表示にする、追加テロップで代用する必要はない。再合成後は `properties.serif` と尺を確認する。
 
-`Invoke-Ymm4.ps1` をYMM4と同じWindowsホスト・ユーザーの PowerShell 7.4 以降で実行する。`Ymm4Directory` は `YukkuriMovieMaker.exe` のあるフォルダ（`.ymme` で `user\plugin\Ymm4WithAI` に導入された `Invoke-Ymm4.ps1` を使う場合は自動検出されるため省略可）。接続はローカルの名前付きパイプを使い、認証トークンはスクリプトが扱う。
+## 依頼別の参照先
 
-```powershell
-$ymmArgs = @{ Ymm4Directory = 'D:\Apps\YukkuriMovieMaker4' }
-$caps = ./Invoke-Ymm4.ps1 capabilities @ymmArgs | ConvertFrom-Json
-$ymmArgs.ProcessId = $caps.result.processId
-$status = (./Invoke-Ymm4.ps1 status @ymmArgs | ConvertFrom-Json).result
-$timeline = (./Invoke-Ymm4.ps1 timeline @ymmArgs | ConvertFrom-Json).result
-```
+編集前に下表から該当する資料だけを読む。複数分野にまたがるときは必要な分を組み合わせる。ファイルはこのガイドと同じ場所の `AI-リファレンス` 以下。例：`Get-Content -Raw -LiteralPath './AI-リファレンス/音声とキャラクター.md'`。外部リンクは根拠資料で、通常の操作にネット検索は不要。
 
-- `ProcessId` を省略すると、指定した実行ファイルで起動中のプロセスが1件の場合に自動選択する。複数なら対象ウィンドウの「ツール → with AI 設定」に表示されたPIDを指定する。明示したPIDも指定ディレクトリと照合される。
-- PIDが固定するのはYMM4プロセス。操作対象は**呼び出し時点でアクティブな編集ウィンドウのタイムライン**。同じPIDで別のプロジェクトやタイムラインに切り替えられる。`result.name` はタイムライン名で、プロジェクトのファイルパスは現在の応答に含まれない。
-- `status` と `capabilities` はタイムラインが開いていなくても呼べる。ほかのコマンドは、表示されている編集ウィンドウとアクティブなタイムラインを必要とする。
-
-## コマンドの仕様と権限
-
-`capabilities.result.commands` が接続中の版で利用できるコマンド一覧。`allowed` は呼び出した時点の許可状態で、「with AI 設定」の許可はプラグインが各リクエストで判定する。引数名は各コマンドの `required`、`optional`、`exactlyOneOf`、型・範囲は `capabilities.result.parameters` にある。成功応答は `{ ok, result }` のJSONで返る。
-
-- `add-text` と `set-text` の対象はテロップ用の `TextItem`。セリフの合成・編集は `add-voice` と `set-voice`（話者名は `characters`）、音声・画像・動画ファイルは `add-media`、その他のネイティブアイテム（`shape` / `effect` / `group` / `transition` / `scene` / `framebuffer` / `tachie` / `face`）は `add-item` を使う。
-- 図形（`ShapeType`）・場面切り替え（`TransitionType`）・映像／音声エフェクト（`EffectName`）の名前と編集可能なパラメータ一覧は `plugins` で動的取得する。エフェクトの付与・変更・削除は `add-effect` / `set-effect` / `remove-effect`、シーン一覧は `scenes` を使う。
-- 操作範囲は、開いているプロジェクトでプラグインが公開したコマンド。YMM4の環境設定や音声エンジンの共通設定は対象外。既存キャラクターは話者としてそのまま利用できるが、設定の変更・削除は不可。キャラクター設定の編集（`clone-character` / `update-character`）は「with AI 設定」で明示的に許可した場合（初期無効）に限り、同一セッション内で複製したキャラクターのみ対象となる。
-- 閲覧権限が無効でも許可された編集コマンドは実行できる。アイテムの応答では `text` と `filePath` が伏せられ、`undo` と `redo` は `canUndo` と `canRedo` だけを返す。
-
-## タイムラインとアイテム
-
-- `timeline` の主な項目は `name`、`fps`、`currentFrame`、`length`、`isPlaying`、`canUndo`、`canRedo`、`hiddenLayers`、`itemCount`、`offset`、`items`。`hiddenLayers` に含まれるレイヤーは非表示のため、可視アイテムは避けて配置する。アイテムはYMM4の内部一覧順で最大50件ずつ返る。`Offset` はスキップする件数。ページ間でタイムラインを固定する仕組みはない。
-- `items` の各要素は `itemId`、`kind`、`frame`、`length`、`layer`、`isLocked`、`text`、`characterName`、`filePath`。`text` は `TextItem` / `VoiceItem`、`characterName` は `VoiceItem` / `TachieItem` / `TachieFaceItem`、`filePath` は画像・動画・音声ファイルのアイテムにだけ値が入る。ロック中のアイテムは個別編集コマンドの対象外。
-- アイテムの詳細プロパティと付与済みエフェクトは `get-item` で取得し、`set-item`（または `add-text` / `add-media` / `add-voice` / `add-item` の `-Properties @{ ... }`）で更新する。色は `#RRGGBB` または `#AARRGGBB` 形式（図形の `Brush` も色文字列で単色指定できる）。`VoiceItem` の字幕スタイルをアイテム個別に反映させるには `jimakuVisibility = 'Custom'` を指定する。
-- `itemId` は実行中のYMM4内のアイテムオブジェクトに付与される一時ID。再起動や再読み込みをまたいで使えない。`split` の応答は分割後のアイテム配列。分割後の編集にはその応答のIDを使う。
-- `Frame` と `Layer` は0始まりの整数。`Length` は正のフレーム数。終了境界は `frame + length` で、`split` は開始と終了の間のフレームだけを受け付ける。秒指定は対象タイムラインの `fps` でフレームに換算する。
-
-## 編集で影響する範囲
-
-| 操作 | YMM4での挙動 |
+| 依頼・判断点 | 参照先 |
 | --- | --- |
-| `move` | `Frame` と `Layer` は絶対位置。対象を選択し、グループ内の他のアイテムも一緒に動くことがある。 |
-| `trim` | `Frame` は先頭位置、`Length` は先頭を維持した新しい尺。片方だけ指定する。対象を選択し、グループ内の他のアイテムにも適用されうる。隣接アイテムを詰める操作は行わない。 |
-| `add-media` | `FilePath` はYMM4側のローカル絶対パス。UNCパスは対象外。`Length` を省略するとYMM4が決めた尺を使い、指定時は配置後に末尾を調整する。 |
-| `add-voice` / `set-voice` | 話者の音声エンジンで音声を合成し、`VoiceItem` を配置・更新する。`Hatsuon` 省略時はYMM4が発音を自動生成する。尺は合成音声の長さに基づく（音声エンジン未導入時はYMM4の既定尺）。 |
-| `set-item` | 指定キーのみ更新する。対象アイテム型で非対応のキーを指定するとエラーになる。`VoiceItem` では `x`/`y`/`opacity`/`zoom`/`rotation` 等が字幕プロパティに適用される。 |
-| `undo` / `redo` | AI専用の履歴ではなく、アクティブなプロジェクトのYMM4履歴を使う。人が行った編集も含まれる。 |
-| `save-as` | 既存の親フォルダに、新しい `.ymmp` を作成する。既存ファイルは上書きしない。応答は保存先とバイト数。 |
+| 座標、前後関係、尺、移動・分割 | [タイムラインと座標系](AI-リファレンス/タイムラインと座標系.md) |
+| 素材の追加・削除、型別キー | [アイテムとプロパティ](AI-リファレンス/アイテムとプロパティ.md) |
+| テロップ、字幕の位置・色、文字タグ | [テキストと字幕](AI-リファレンス/テキストと字幕.md) |
+| 読み間違い、表記、再合成、話者 | [音声とキャラクター](AI-リファレンス/音声とキャラクター.md) |
+| 帯、枠、マスク、ブラシ | [図形と装飾](AI-リファレンス/図形と装飾.md) |
+| 映像・音声・字幕の効果とインデックス | [エフェクト](AI-リファレンス/エフェクト.md) |
+| 登場退場、動き、キーフレームの制約 | [アニメーション](AI-リファレンス/アニメーション.md) |
+| 立ち絵の配置、表情指定の可否 | [立ち絵と表情](AI-リファレンス/立ち絵と表情.md) |
+| 複数素材に作用する制御とグループ化 | [グループ制御](AI-リファレンス/グループ制御.md) |
+| 別シーンの参照、切り替え、画面の複製 | [シーンと場面切り替え](AI-リファレンス/シーンと場面切り替え.md) |
+| 外部AIがYMM4から指示を受け取り返信する | [チャット受信](AI-リファレンス/チャット受信.md) |
 
-1回の呼び出しは1コマンド。複数コマンドを一括で確定したり取り消したりする機能はない。アイテムのグループ構成は現行の `timeline` 応答に含まれない。
+## 接続方式
 
-30 fpsのタイムラインで、2秒地点のレイヤー3に3秒のテロップを置く例と、セリフを置く例。
+- **CLI直接接続**：2文書とともに渡された「今回の指示」の `text` が依頼、`context` が送信時の参考情報。受信・返信はプラグインが行う。受信コマンドを実行せず今回の1件に回答する。
+- **外部AI**：ユーザーが「YMM4チャットの継続受信を開始」と依頼したら[チャット受信](AI-リファレンス/チャット受信.md)を読む。通常の直接依頼では受信待ちを開始しない。
+
+## 操作先と権限
+
+ユーザーが起動し画面に表示している同じYMM4を対象にする。非表示・最小化のまま編集せず、表示を維持できない環境では起動を試さない。編集後も終了しない。操作は同じWindowsホスト・ユーザーのPowerShell 7.4以降で `Invoke-Ymm4.ps1` を通す。GUI自動化やMCPは使用しない。
 
 ```powershell
-./Invoke-Ymm4.ps1 add-text @ymmArgs -Frame 60 -Length 90 -Layer 3 -Text 'こんにちは' -Properties @{ y = -300; fontSize = 64; fontColor = '#FFFFFF' }
-./Invoke-Ymm4.ps1 add-voice @ymmArgs -CharacterName 'ゆっくり霊夢' -Frame 60 -Layer 1 -Text 'ゆっくりしていってね！'
+# サンプル値は対象のインストール先とPIDに差し替える。CLIは指定された接続先を使用。
+$ymmArgs = @{ Ymm4Directory = 'D:\Apps\YukkuriMovieMaker4'; ProcessId = 1234 }
+$status = (./Invoke-Ymm4.ps1 status @ymmArgs | ConvertFrom-Json).result
+$caps = (./Invoke-Ymm4.ps1 capabilities @ymmArgs | ConvertFrom-Json).result
 ```
+
+- プラグインフォルダ内のスクリプトはインストール先を自動検出できる。対象が1件のときだけPIDを省略できる。複数なら「with AI 設定」のPIDで指定。`status`、`capabilities`、チャット用3コマンドはタイムラインなしでも使える。
+- 編集時は `$status.editorWindowVisible` が真で、対象が実際に表示されていること。PIDが同じでも操作先は呼び出し時のアクティブな編集画面。`timeline` の `name` はタイムライン名で、プロジェクトパスは返らない。添付の `timelineName, currentFrame, selectedItems` は送信時点の情報。切替後は `timeline` と対象IDを再確認し、対象が不明なら変更しない。
+- `$caps.commands` の `allowed, required, optional, exactlyOneOf, notes` と `$caps.parameters` を参照。権限は毎回判定される。成功応答は `{ ok, result }`。例の `$itemId` は実際の対象ID、`@ymmArgs` は上記の接続引数。
+- 操作範囲は現在のプロジェクト。YMM4の環境設定や音声エンジンの共通設定は対象外。既存キャラクターは話者として利用できるが変更・削除不可。設定の編集は明示的な権限がある場合に同一セッションで複製した対象だけ。
+- 閲覧が無効でも許可済みの編集は可能だが、本文やパス等は取得できない。1回に1コマンドで、一括確定・取消はない。`undo` / `redo` は人の編集を含む履歴に作用する。`save-as` は既存の親フォルダに新規の `.ymmp` を作成し、上書きしない。
+
+連携仕様は `Invoke-Ymm4.ps1`、`BridgeCommands.cs`、`TimelineEditor.cs`、`PluginObjectHelper.cs` に基づく。YMM4本体で可能な操作と、接続先が公開するコマンドを区別する。

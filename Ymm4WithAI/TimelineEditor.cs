@@ -33,7 +33,11 @@ internal sealed record EditRequest(
     string? SceneName = null,
     string? EffectName = null,
     string? EffectTarget = null,
-    int? EffectIndex = null);
+    int? EffectIndex = null,
+    Guid? InstructionId = null,
+    int? TimeoutSeconds = null,
+    bool? PendingOnly = null,
+    string? Status = null);
 
 internal sealed class TimelineEditor(object editor, TimelineViewModel view, Timeline timeline)
 {
@@ -267,6 +271,8 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
         if (!string.IsNullOrWhiteSpace(request.Hatsuon))
         {
             item.Hatsuon = RequireText(request.Hatsuon);
+            item.ClearVoiceCache();
+            item.Pronounce = null!;
             await item.CreateVoiceFileAsync();
             SyncVoiceLength(item);
             modified = true;
@@ -605,6 +611,8 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
         else if (hasText)
             await voiceItem.SerifToHatsuonAsync();
 
+        voiceItem.ClearVoiceCache();
+        voiceItem.Pronounce = null!;
         await voiceItem.CreateVoiceFileAsync();
         SyncVoiceLength(voiceItem);
         History.Record();
@@ -1137,7 +1145,7 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
         italic = c.Italic
     };
 
-    private static object Describe(IItem item) => new
+    internal static object Describe(IItem item) => new
     {
         itemId = Identify(item),
         kind = item.GetType().Name,

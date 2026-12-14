@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 開いているYMM4プロジェクトをローカルから操作します。
 .DESCRIPTION
@@ -13,7 +13,9 @@ capabilities でコマンドの概要、必須引数、入力制約、現在の�
 param(
     [Parameter(Mandatory, Position = 0)]
     [ValidateSet(
-        'status', 'capabilities', 'timeline', 'characters', 'scenes', 'plugins', 'get-item',
+        'status', 'capabilities',
+        'wait-instruction', 'instructions', 'reply-instruction',
+        'timeline', 'characters', 'scenes', 'plugins', 'get-item',
         'seek', 'play', 'pause',
         'add-text', 'add-media', 'add-voice', 'add-item',
         'add-effect', 'set-effect', 'remove-effect',
@@ -76,11 +78,24 @@ param(
     [string]$FilePath,
 
     [ValidateRange(0, [int]::MaxValue)]
-    [int]$Offset = 0
+    [int]$Offset = 0,
+
+    [guid]$InstructionId,
+
+    [ValidateRange(0, 300)]
+    [int]$TimeoutSeconds,
+
+    [switch]$PendingOnly,
+
+    [switch]$ContinueChat,
+
+    [ValidateSet('completed', 'in-progress', 'failed')]
+    [string]$Status
 )
 
 $ErrorActionPreference = 'Stop'
 $required = switch ($Command) {
+    'reply-instruction' { 'InstructionId', 'Text' }
     'get-item' { 'ItemId' }
     'seek' { 'Frame' }
     'add-text' { 'Frame', 'Length', 'Layer', 'Text' }
@@ -115,11 +130,14 @@ if ($Command -eq 'set-voice' -and -not $PSBoundParameters.ContainsKey('Text') -a
 }
 
 $request = @{ command = $Command; offset = $Offset }
-foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'FilePath') {
+foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status') {
     if ($PSBoundParameters.ContainsKey($name)) {
         $key = $name.Substring(0, 1).ToLowerInvariant() + $name.Substring(1)
         $request[$key] = $PSBoundParameters[$name]
     }
+}
+if ($PSBoundParameters.ContainsKey('PendingOnly')) {
+    $request['pendingOnly'] = [bool]$PendingOnly
 }
 
 $exe = Get-Item -LiteralPath (Join-Path $Ymm4Directory 'YukkuriMovieMaker.exe') -ErrorAction SilentlyContinue
@@ -158,6 +176,25 @@ if ($PSBoundParameters.ContainsKey('ProcessId')) {
     throw "Multiple YMM4 instances match this installation (PIDs: $($matchedIds -join ', ')). Specify -ProcessId shown in with AI 設定."
 }
 
+# Keep the same YMM4 process across replies and long-poll renewals.
+if ($ContinueChat) {
+    if ($Command -notin 'wait-instruction','reply-instruction' -or $Status -eq 'in-progress') {
+        throw '-ContinueChat requires wait-instruction or a final reply-instruction.'
+    }
+    $seconds = if ($PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds } else { 30 }
+    if ($seconds -eq 0) { throw '-ContinueChat requires a positive timeout.' }
+    $target = @{ ProcessId = $ProcessId; Ymm4Directory = $exe.DirectoryName }
+    if ($Command -eq 'reply-instruction') {
+        $finalStatus = if ($Status) { $Status } else { 'completed' }
+        & $PSCommandPath reply-instruction @target -InstructionId $InstructionId -Text $Text -Status $finalStatus | Out-Null
+    }
+    do {
+        $response = & $PSCommandPath wait-instruction @target -TimeoutSeconds $seconds
+        $next = ($response | ConvertFrom-Json).result
+    } while ($next.timedOut)
+    return $response
+}
+
 $pipeName = "Ymm4WithAI-$ProcessId"
 $pluginDirectory = Join-Path $exe.DirectoryName 'user/plugin/Ymm4WithAI'
 $tokenPath = Join-Path $pluginDirectory "$pipeName.token"
@@ -172,7 +209,12 @@ if ($credentials.Length -ne 64) { throw 'Invalid bridge token file.' }
 
 $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $pipeName,
     [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
-$timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(35))
+$timeoutSecondsForPipe = if ($Command -eq 'wait-instruction') {
+    ($PSBoundParameters.ContainsKey('TimeoutSeconds') ? $TimeoutSeconds : 30) + 10
+} else {
+    35
+}
+$timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($timeoutSecondsForPipe))
 
 try {
     $pipe.Connect(2000)

@@ -10,7 +10,10 @@ internal sealed record BridgePermissions(
     bool Playback,
     bool EditTimeline,
     bool SaveAs,
-    bool EditCharacters = false)
+    bool EditCharacters = false,
+    ChatMode Mode = ChatMode.External,
+    string CliModel = "",
+    string CliEffort = "medium")
 {
     private static readonly string PathToSettings = Path.Combine(
         AppContext.BaseDirectory, "user", "plugin", "Ymm4WithAI", "permissions.json");
@@ -38,6 +41,7 @@ internal sealed record BridgePermissions(
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(this));
             File.Move(temporaryPath, PathToSettings, overwrite: true);
             Current = this;
+            CliChat.Configure(CliModel, CliEffort);
         }
         finally
         {
@@ -47,21 +51,27 @@ internal sealed record BridgePermissions(
 
     private static BridgePermissions Load()
     {
+        BridgePermissions loaded;
         try
         {
-            return JsonSerializer.Deserialize<BridgePermissions>(File.ReadAllText(PathToSettings)) ?? Disabled;
+            var raw = JsonSerializer.Deserialize<BridgePermissions>(File.ReadAllText(PathToSettings));
+            loaded = raw is null
+                ? Disabled
+                : raw with { CliModel = raw.CliModel ?? "", CliEffort = string.IsNullOrWhiteSpace(raw.CliEffort) ? "medium" : raw.CliEffort };
         }
         catch (FileNotFoundException)
         {
-            return new(true, true, true, true, false);
+            loaded = new(true, true, true, true, false);
         }
         catch (DirectoryNotFoundException)
         {
-            return new(true, true, true, true, false);
+            loaded = new(true, true, true, true, false);
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
-            return Disabled;
+            loaded = Disabled;
         }
+        CliChat.Configure(loaded.CliModel, loaded.CliEffort);
+        return loaded;
     }
 }

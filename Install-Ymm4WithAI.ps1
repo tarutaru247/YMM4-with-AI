@@ -21,10 +21,10 @@ $dll = Join-Path $PSScriptRoot 'Ymm4WithAI.dll'
 if (!(Test-Path -LiteralPath $dll -PathType Leaf)) {
     $project = Join-Path $PSScriptRoot 'Ymm4WithAI/Ymm4WithAI.csproj'
     if (!(Test-Path -LiteralPath $project -PathType Leaf)) {
-        throw 'This package has neither Ymm4WithAI.dll nor the plugin source. Re-extract the release package or clone the repository.'
+        throw 'Plugin source not found. Clone the repository or install the .ymme release.'
     }
     if (!(Get-Command dotnet -ErrorAction SilentlyContinue)) {
-        throw 'Install a .NET SDK compatible with the target YMM4, or use its compatible release ZIP containing Ymm4WithAI.dll.'
+        throw 'Install a .NET SDK compatible with the target YMM4, or install the .ymme release.'
     }
 
     $framework = 'net10.0-windows'
@@ -35,13 +35,38 @@ if (!(Test-Path -LiteralPath $dll -PathType Leaf)) {
             $framework = "$tfm-windows"
         }
     }
-    & dotnet build $project -c Release --nologo "-p:Ymm4Directory=$root" "-p:TargetFramework=$framework" | Out-Host
+    $sdk = 'dotnet'
+    $localSdk = Join-Path $HOME '.dotnet/dotnet.exe'
+    $major = [int]($framework -replace '^net(\d+).*','$1')
+    if (([version]((& dotnet --version) -split '-')[0]).Major -lt $major -and (Test-Path -LiteralPath $localSdk)) {
+        $sdk = $localSdk
+    }
+    & $sdk build $project -c Release --nologo "-p:Ymm4Directory=$root" "-p:TargetFramework=$framework" "-p:TargetFrameworks=$framework" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "The plugin failed to build against '$root' with target $framework." }
     $dll = Join-Path $PSScriptRoot "Ymm4WithAI/bin/Release/$framework/Ymm4WithAI.dll"
 }
 
 $pluginDirectory = Join-Path $root 'user/plugin/Ymm4WithAI'
 [void][IO.Directory]::CreateDirectory($pluginDirectory)
+foreach ($name in 'LICENSE','ライセンス変更のお知らせ.md','Invoke-Ymm4.ps1','AI-操作ガイド.md','AI-編集ルール.md','CLI導入ガイド.md') {
+    $source = Join-Path $PSScriptRoot $name
+    $destination = Join-Path $pluginDirectory $name
+    if ($source -eq $destination) { continue }
+    if ($name -eq 'AI-編集ルール.md') {
+        [IO.File]::Copy($source, (Join-Path $pluginDirectory 'AI-編集ルール.default.md'), $true)
+        if (!(Test-Path -LiteralPath $destination)) { [IO.File]::Copy($source, $destination, $false) }
+        continue
+    }
+    [IO.File]::Copy($source, $destination, $true)
+}
+$referenceSource = Join-Path $PSScriptRoot 'AI-リファレンス'
+$referenceTarget = Join-Path $pluginDirectory 'AI-リファレンス'
+if ($referenceSource -ne $referenceTarget) {
+    [void][IO.Directory]::CreateDirectory($referenceTarget)
+    foreach ($reference in Get-ChildItem -LiteralPath $referenceSource -File -Filter '*.md') {
+        [IO.File]::Copy($reference.FullName, (Join-Path $referenceTarget $reference.Name), $true)
+    }
+}
 $target = Join-Path $pluginDirectory 'Ymm4WithAI.dll'
 $temporary = $target + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
 try {
