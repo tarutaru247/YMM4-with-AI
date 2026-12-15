@@ -16,15 +16,11 @@ if (name is "codex" or "agy" or "claude")
         Console.WriteLine("""{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"},{"slug":"a","visibility":"list"},{"slug":"a&b","visibility":"list"}]}""");
         return 0;
     }
-    string? DispatchTest(string input)
+    string? WarmupCheck(string input)
     {
-        if (input.Contains("BypassSandbox")) throw new Exception("unexpected permission prompt");
-        if (input.Contains("今は準備のみです。") && input.Contains("独自ルール")) return "準備完了";
-        if (input.StartsWith("操作結果（データ）")) return input.Contains("37") ? "確認済み" : "missing";
-        if (!input.Contains("--- 今回の指示 ---")) return null;
-        var payload = JsonDocument.Parse(input.Split("--- 今回の指示 ---").Last()).RootElement;
-        if(payload.GetProperty("text").GetString()!="テスト操作") return null;
-        return "YMM4:" + payload.GetProperty("id").GetString() + "\n{\"command\":\"timeline\"}";
+        if (input.Contains("準備を完了してください") && input.Contains("AI-操作ガイド.md") && input.Contains("AI-編集ルール.md"))
+            return Environment.GetEnvironmentVariable("YMM4_TEST_WARMUP_REPLY") ?? " 準備完了\n";
+        return null;
     }
     if (name == "agy")
     {
@@ -34,9 +30,9 @@ if (name is "codex" or "agy" or "claude")
             if (string.IsNullOrWhiteSpace(line)) continue;
             turn++;
             var prompt = JsonDocument.Parse(line).RootElement.GetProperty("message").GetProperty("content").GetString()!;
-            if (DispatchTest(prompt) is { } answer)
+            if (WarmupCheck(prompt) is { } ready)
             {
-                Emit(new { @event = "result", result = new { status = "SUCCESS", conversation_id = id, response = answer } });
+                Emit(new { @event = "result", result = new { status = "SUCCESS", conversation_id = id, response = ready } });
                 continue;
             }
             var data = JsonDocument.Parse(prompt.Split("--- 今回の指示 ---").Last()).RootElement;
@@ -54,15 +50,15 @@ if (name is "codex" or "agy" or "claude")
     }
     var singlePrompt = Console.In.ReadToEnd();
     var next = args.Contains(id.ToString());
-    if (DispatchTest(singlePrompt) is { } output)
+    if (WarmupCheck(singlePrompt) is { } warmupOut)
     {
-        if(name=="codex")
+        if (name == "codex")
         {
             Emit(new { type = "thread.started", thread_id = id });
-            Emit(new { type = "item.completed", item = new { type = "agent_message", text = output } });
+            Emit(new { type = "item.completed", item = new { type = "agent_message", text = warmupOut } });
             Emit(new { type = "turn.completed" });
         }
-        else Emit(new { type = "result", subtype = "success", is_error = false, session_id = id, result = output });
+        else Emit(new { type = "result", subtype = "success", is_error = false, session_id = id, result = warmupOut });
         return 0;
     }
     var singleData = JsonDocument.Parse(singlePrompt.Split("--- 今回の指示 ---").Last()).RootElement;
@@ -119,36 +115,17 @@ foreach (var forbidden in new[]{"add-text","delete","save-as","play","reply-inst
 CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"delete"}]}""", false);
 CheckAccess("""{"command":"timeline","Command":"delete"}""", false);
 CheckAccess("""{"command":"batch","commands":[{"command":"batch"}]}""", false);
-var calls=0;
-var requestEntry = new InstructionEntry(Guid.NewGuid(),"test",DateTimeOffset.Now,null,InstructionStatus.Received, Mode:ChatMode.Codex);
-CliChat.HostRequest = (mode, json, token) => {
-    if (mode!=ChatMode.Codex || !json.Contains("timeline")) throw new Exception("host routing");
-    calls++;
-    return Task.FromResult("""{"ok":true,"result":{"itemCount":37}}""");
-};
-var requestLine = $"YMM4:{requestEntry.Id}\n" + """{"command":"timeline"}""";
-var response = await CliChat.RunRequestsAsync(requestEntry,
-    p=>Task.FromResult(p=="start"?requestLine:p.Contains("37")?"ok":"error"),"start",default);
-if(response!="ok" || calls!=1) throw new Exception("tool roundtrip");
-foreach(var invalid in new[]{"YMM4:wrong\n{}",requestLine.Replace("timeline","reply-instruction")})
+foreach (var toolMode in new[] { ChatMode.Codex, ChatMode.Antigravity, ChatMode.Claude })
 {
-    try { await CliChat.RunRequestsAsync(requestEntry, _=>Task.FromResult(invalid),"start",default); throw new Exception("invalid request"); }
-    catch(InvalidDataException) {}
+    var options = CliChat.StartInfo(toolMode, "tool.exe", null).ArgumentList;
+    if (toolMode == ChatMode.Codex && (!options.Contains("--approve-for-me") || options.Contains("read-only") || options.Contains("shell_tool"))) throw new Exception("codex flags");
+    if (toolMode == ChatMode.Claude && (options.Contains("dontAsk") || options.Contains("--tools"))) throw new Exception("claude flags");
+    if (toolMode == ChatMode.Antigravity && (!options.Contains("--mode") || options.Contains("--sandbox") || !options.Any(v => v.Contains("Invoke-Ymm4") && v.Contains("allow"))))
+        throw new Exception("agy flags");
 }
-using(var cancelRun = new CancellationTokenSource())
-{
-    try { await CliChat.RunRequestsAsync(requestEntry, _=>{ cancelRun.Cancel(); return Task.FromResult(requestLine); },"start",cancelRun.Token); throw new Exception("cancel ignored"); }
-    catch(OperationCanceledException) {}
-}
-if(calls!=1) throw new Exception("Unexpected execution");
-foreach(var toolMode in new[]{ChatMode.Codex,ChatMode.Antigravity,ChatMode.Claude})
-{
-    var options=CliChat.StartInfo(toolMode,"tool.exe",null).ArgumentList;
-    if(toolMode==ChatMode.Codex && (!options.Contains("read-only") || !options.Contains("shell_tool"))) throw new Exception("codex flags");
-    if(toolMode==ChatMode.Claude && (!options.Contains("dontAsk") || options[options.IndexOf("--tools")+1]!="")) throw new Exception("claude flags");
-    if(toolMode==ChatMode.Antigravity && (!options.Contains("--sandbox") || !options.Any(v=>v.Contains("command(*)") && !v.Contains("allow")))) throw new Exception("agy flags");
-}
-Console.WriteLine("CLI permissions, dispatch, cancellation: PASS");
+if (CliChat.StartInfo(ChatMode.Antigravity, "agy.exe", null, "gemini-4-neon-medium", "low").ArgumentList.Contains("--effort"))
+    throw new Exception("agy model+effort conflict");
+Console.WriteLine("CLI launch flags: PASS");
 var context = new InstructionContext("テスト",30,55,90,[]);
 var waiter = InstructionHub.WaitForNextAsync(TimeSpan.FromSeconds(30), default);
 async Task Check(InstructionEntry entry, string expected, InstructionStatus status=InstructionStatus.Completed)
@@ -165,29 +142,30 @@ async Task Check(InstructionEntry entry, string expected, InstructionStatus stat
     }
     throw new TimeoutException();
 }
-foreach (var mode in new[]{ChatMode.Codex,ChatMode.Antigravity,ChatMode.Claude})
+foreach (var mode in new[] { ChatMode.Codex, ChatMode.Antigravity, ChatMode.Claude })
 {
     CliChat.Reset();
-    var routed = 0;
-    CliChat.HostRequest = (source, json, token) =>
+    Environment.SetEnvironmentVariable("YMM4_TEST_WARMUP_REPLY", "読み込み失敗。準備完了ではありません。");
+    try
     {
-        if (source != mode || !json.Contains("timeline")) throw new Exception("unexpected request");
-        routed++;
-        return Task.FromResult("""{"ok":true,"result":{"itemCount":37}}""");
-    };
+        await CliChat.StartSessionAsync(mode);
+        if (CliChat.HasSession || CliChat.LastStartError?.Contains("準備完了") != true)
+            throw new Exception("invalid warmup accepted " + mode);
+    }
+    finally { Environment.SetEnvironmentVariable("YMM4_TEST_WARMUP_REPLY", null); }
     await CliChat.StartSessionAsync(mode);
-    if (!CliChat.HasSession || routed != 0) throw new Exception("warmup " + CliChat.LastStartError);
-    await Check(InstructionHub.Enqueue("テスト操作",context,mode),"確認済み");
-    if (routed != 1) throw new Exception("request count");
+    if (CliChat.LastStartError != null) throw new Exception("warmup retry " + mode);
+    if (!CliChat.HasSession) throw new Exception("warmup " + CliChat.LastStartError);
+    await Check(InstructionHub.Enqueue(text, context, mode), "続き");
     CliChat.Reset();
-    var first = InstructionHub.Enqueue(text,context,mode);
-    var cancel = InstructionHub.Enqueue("cancel",null,mode);
+    var first = InstructionHub.Enqueue(text, context, mode);
+    var cancel = InstructionHub.Enqueue("cancel", null, mode);
     if (!InstructionHub.Cancel(cancel.Id)) throw new Exception("cancel");
-    await Check(first,"新規");
-    File.AppendAllText(rules,"\n更新 "+mode);
-    await Check(InstructionHub.Enqueue(text,context,mode),"続き");
+    await Check(first, "新規");
+    File.AppendAllText(rules, "\n更新 " + mode);
+    await Check(InstructionHub.Enqueue(text, context, mode), "続き");
     CliChat.Reset();
-    await Check(InstructionHub.Enqueue(text,context,mode),"新規");
+    await Check(InstructionHub.Enqueue(text, context, mode), "新規");
     Console.WriteLine($"{mode}: PASS");
 }
 File.WriteAllText(rules,"");

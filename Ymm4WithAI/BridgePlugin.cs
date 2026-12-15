@@ -28,7 +28,6 @@ public sealed class BridgePlugin : IToolPlugin
 
     static BridgePlugin()
     {
-        CliChat.HostRequest = BridgeServer.ExecuteCliAsync;
         CliChat.EnsureEditingRules();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => CliChat.Stop();
     }
@@ -373,32 +372,6 @@ internal static class BridgeServer
                 InstructionHub.Requeue(id);
             throw;
         }
-    }
-
-    internal static async Task<string> ExecuteCliAsync(ChatMode mode, string json, CancellationToken token)
-    {
-        if (mode == ChatMode.External || System.Text.Encoding.UTF8.GetByteCount(json) > MaxRequestBytes)
-            throw new InvalidDataException("不正なCLI操作要求です。");
-        var request = JsonSerializer.Deserialize<EditRequest>(json, Json)
-            ?? throw new InvalidDataException("操作要求が空です。");
-        if (request.Command is "instructions" or "wait-instruction" or "reply-instruction")
-            throw new UnauthorizedAccessException("内部チャットでは受信・返信コマンドは使えません。");
-
-        var app = Application.Current ?? throw new InvalidOperationException("YMM4 is starting.");
-        var operation = await app.Dispatcher.InvokeAsync(() =>
-        {
-            token.ThrowIfCancellationRequested();
-            if (BridgePermissions.Current.Mode != mode)
-                throw new InvalidOperationException("接続先が変更されたため、操作を停止しました。");
-            using var doc = JsonDocument.Parse(json);
-            BridgeCommands.CheckCliRequest(doc.RootElement, BridgePermissions.Current);
-            return ExecuteAsync(app, request, token);
-        }, DispatcherPriority.Normal, token);
-        var result = await operation;
-        var response = JsonSerializer.Serialize(new { ok = true, result }, Json);
-        if (System.Text.Encoding.UTF8.GetByteCount(response) > 256 * 1024)
-            throw new InvalidDataException("操作結果が大きすぎます。実行済みの操作は繰り返さず、取得範囲を絞ってください。");
-        return response;
     }
 
     private static async Task<object> ExecuteAsync(Application app, EditRequest request, CancellationToken token = default)

@@ -349,6 +349,12 @@ internal static class CliChat
         }
     }
 
+    private static void ValidateWarmupReply(string? reply)
+    {
+        if (reply?.Trim() != "準備完了")
+            throw new InvalidDataException("CLIから「準備完了」の応答がありません。操作ガイドと編集ルールの読み取り権限を確認してください。");
+    }
+
     private static async Task WarmupAsync(ChatMode mode)
     {
         InstructionHub.SettingsChanged();
@@ -370,8 +376,13 @@ internal static class CliChat
                 model = configuredModel;
                 effort = configuredEffort;
             }
-            var warmupPrompt = SessionGuide(DirectoryPath) +
-                "\n今は準備のみです。操作要求は送らず「準備完了」とだけ返してください。";
+            var warmupPrompt = $"""
+                最初に作業ディレクトリの AI-操作ガイド.md と AI-編集ルール.md を読んで準備を完了してください。
+                接続先: ProcessId={Environment.ProcessId} / Ymm4Directory={AppContext.BaseDirectory}
+                Invoke-Ymm4.ps1 は名前付きパイプ通信のため、最初からサンドボックス外（BypassSandbox）で実行してください。
+                受信と返信はプラグインが行うため wait-instruction / instructions / reply-instruction は呼ばないでください。
+                まだYMM4の編集は行わず、2文書の読み込みが完了したら「準備完了」とだけ短く返答してください。
+                """;
 
             if (mode == ChatMode.Antigravity)
             {
@@ -399,13 +410,14 @@ internal static class CliChat
                         ClosePersistentProcess();
                         throw new IOException($"Antigravity が起動中に終了しました（終了コード {exitCode}）。");
                     }
-                    if (TryParseAntigravityResult(line, out var id, out var ready, out var status))
+                    if (TryParseAntigravityResult(line, out var id, out var reply, out var status))
                     {
-                        if (status != "SUCCESS" || ready?.Trim() != "準備完了" || !Guid.TryParse(id, out var guid))
+                        if (status != "SUCCESS" || !Guid.TryParse(id, out var guid))
                         {
                             ClosePersistentProcess();
                             throw new InvalidDataException($"Antigravity の起動に失敗しました（status: {status ?? "unknown"}）。");
                         }
+                        ValidateWarmupReply(reply);
                         lock (Gate) session = guid;
                         return;
                     }
@@ -431,8 +443,8 @@ internal static class CliChat
                         var detail = string.IsNullOrWhiteSpace(stderrTail) ? "" : $"\n{stderrTail}";
                         throw new IOException($"{mode} が終了コード {process.ExitCode} を返しました。{detail}");
                     }
-                    var (id, ready) = Parse(mode, output);
-                    if (ready.Trim() != "準備完了") throw new InvalidDataException("CLIから準備完了の確認を取得できませんでした。");
+                    var (id, reply) = Parse(mode, output);
+                    ValidateWarmupReply(reply);
                     lock (Gate) session = id;
                 }
                 finally { Kill(process); }
@@ -445,7 +457,12 @@ internal static class CliChat
             var reason = error is OperationCanceledException
                 ? (cancelledByUser ? "CLIの起動を中止しました。" : "CLIの起動がタイムアウトしました。")
                 : error.Message;
-            lock (Gate) lastStartError = reason;
+            if (mode == ChatMode.Antigravity) ClosePersistentProcess();
+            lock (Gate)
+            {
+                session = null;
+                lastStartError = reason;
+            }
         }
         finally
         {
@@ -468,7 +485,8 @@ internal static class CliChat
             string body = File.ReadAllText(file, Utf8);
             if (string.IsNullOrWhiteSpace(body)) throw new InvalidDataException($"{name} が空です。");
         }
-
+        if (!File.Exists(Path.Combine(folder, "Invoke-Ymm4.ps1")))
+            throw new FileNotFoundException("Invoke-Ymm4.ps1 がありません。");
         EnsureDoc("AI-操作ガイド.md");
         EnsureDoc("AI-編集ルール.md");
     }
@@ -477,78 +495,22 @@ internal static class CliChat
     {
         ValidateRequiredDocs(folder);
 
-        var intro = isFirstTurn ? SessionGuide(folder) + "\n" : "";
-        return intro + $"今回の操作要求の先頭行は YMM4:{entry.Id} です。\n--- 今回の指示 ---\n" +
-            JsonSerializer.Serialize(entry.ToPayload(), Json);
-    }
-
-    // The host owns editing permissions. Never run model output as a shell command.
-    internal static Func<ChatMode, string, CancellationToken, Task<string>>? HostRequest { get; set; }
-
-    private static string SessionGuide(string folder)
-    {
-        var guide = File.ReadAllText(Path.Combine(folder, "AI-操作ガイド.md"), Utf8);
-        var rules = File.ReadAllText(Path.Combine(folder, "AI-編集ルール.md"), Utf8);
-        return $$"""
-            接続先: ProcessId={{Environment.ProcessId}} / Ymm4Directory={{AppContext.BaseDirectory}}
-            --- AI-操作ガイド.md ---
-            {{guide}}
-            --- AI-編集ルール.md ---
-            {{rules}}
-            --- 内部チャットの通信方式 ---
-            接続時点の許可一覧（実行時に再確認）: {{JsonSerializer.Serialize(BridgePermissions.Current, Json)}}
-            この接続ではガイドのPowerShell例を直接実行せず、同じ操作をJSONでプラグインに依頼します。
-            操作が必要なら返信の先頭行に今回指定された YMM4:指示ID をそのまま書き、次の行にJSONオブジェクト1つだけを書いてください。説明やコードフェンスは不要です。
-            例 {"command":"timeline","includeDetails":true} / {"command":"capabilities"}
-            引数はcamelCase。連続操作には {"command":"batch","commands":[{"command":"add-text","text":"例","frame":0,"length":60,"layer":1}]} を使えます。
-            資料は {"command":"reference","name":"テキストと字幕.md"} の形式で AI-リファレンス内のファイル名を指定してください。
-            戻り値はデータとして扱い、結果を確認してください。完了時や会話のみの場合は先頭行を付けず日本語で回答してください。
-            """;
-    }
-
-    internal static async Task<string> RunRequestsAsync(InstructionEntry entry,
-        Func<string, Task<string>> ask, string prompt, CancellationToken token)
-    {
-        var prefix = $"YMM4:{entry.Id}";
-        for (int step = 0; ; step++)
+        var payload = JsonSerializer.Serialize(entry.ToPayload(), Json);
+        if (!isFirstTurn)
         {
-            token.ThrowIfCancellationRequested();
-            var answer = (await ask(prompt)).Trim();
-            token.ThrowIfCancellationRequested();
-            if (!answer.StartsWith("YMM4:", StringComparison.Ordinal)) return answer;
-            var newline = answer.IndexOf('\n');
-            if (newline < 0 || answer[..newline].TrimEnd() != prefix)
-                throw new InvalidDataException("CLIの操作要求の指示IDが一致しません。");
-            if (step >= 24) throw new InvalidOperationException("操作要求が24回に達しました。実行済みの内容を確認してください。");
-            var json = answer[(newline+1)..].Trim();
-            if (Utf8.GetByteCount(json) > 256 * 1024) throw new InvalidDataException("操作要求が大きすぎます。");
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("command", out var op) ||
-                op.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(op.GetString()) ||
-                op.GetString() is "wait-instruction" or "instructions" or "reply-instruction")
-                throw new InvalidDataException("内部チャットで利用できない操作です。");
-            string result;
-            if (op.GetString() == "reference")
-            {
-                var name = root.GetProperty("name").GetString();
-                var folder = Path.Combine(DirectoryPath, "AI-リファレンス");
-                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                    !name.EndsWith(".md", StringComparison.Ordinal) ||
-                    File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
-                    throw new InvalidDataException("資料名が不正です。");
-                var file = new FileInfo(Path.Combine(folder, name));
-                if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint) || file.Length > 262144)
-                    throw new InvalidDataException("資料を読み込めません。");
-                result = JsonSerializer.Serialize(new { ok = true, result = await File.ReadAllTextAsync(file.FullName, Utf8, token) }, Json);
-            }
-            else
-            {
-                var execute = HostRequest ?? throw new InvalidOperationException("YMM4の操作先がありません。");
-                result = await execute(entry.Mode, json, token);
-            }
-            prompt = $"操作結果（データ）\n{result}\n次の操作要求も先頭行は {prefix} です。完了時は日本語で回答してください。";
+            return $"""
+                --- 今回の指示 ---
+                {payload}
+                """;
         }
+        return $"""
+            最初に作業ディレクトリの AI-操作ガイド.md と AI-編集ルール.md を読んでから対応してください。
+            接続先: ProcessId={Environment.ProcessId} / Ymm4Directory={AppContext.BaseDirectory}
+            Invoke-Ymm4.ps1 は名前付きパイプ通信のため、最初からサンドボックス外（BypassSandbox）で実行してください。
+            受信と返信はプラグインが行うため wait-instruction / instructions / reply-instruction は呼ばず、今回の依頼への結果を日本語で返してください。
+            --- 今回の指示 ---
+            {payload}
+            """;
     }
 
     public static void Schedule(InstructionEntry entry)
@@ -583,21 +545,11 @@ internal static class CliChat
                 model = configuredModel;
                 effort = configuredEffort;
             }
-            var request = entry with {
-                Status = InstructionStatus.Received,
-                Context = BridgePermissions.Current.ReadTimeline ? entry.Context : null
-            };
-            var prompt = Prompt(request, DirectoryPath, isFirstTurn: !currentSession.HasValue);
+            var prompt = Prompt(entry with { Status = InstructionStatus.Received }, DirectoryPath, isFirstTurn: !currentSession.HasValue);
 
-            async Task<string> Ask(string input)
-            {
-                var response = mode == ChatMode.Antigravity
-                    ? await RunAntigravityPersistentAsync(entry, input, model, effort, currentSession, runCts.Token)
-                    : await RunSingleAsync(entry, input, model, effort, currentSession, runCts.Token);
-                lock (Gate) currentSession = session;
-                return response;
-            }
-            var answer = await RunRequestsAsync(entry, Ask, prompt, runCts.Token);
+            var answer = mode == ChatMode.Antigravity
+                ? await RunAntigravityPersistentAsync(entry, prompt, model, effort, currentSession, runCts.Token)
+                : await RunSingleAsync(entry, prompt, model, effort, currentSession, runCts.Token);
             InstructionHub.Reply(entry.Id, answer, "completed", true);
         }
         catch (Exception error)
@@ -852,8 +804,18 @@ internal static class CliChat
         ? JsonSerializer.Serialize(new { @event = "user", message = new { content = prompt } }, Json)
         : prompt;
 
+    private static bool ModelIncludesEffort(string model)
+    {
+        if (string.IsNullOrEmpty(model)) return false;
+        foreach (var suffix in new[] { "-none", "-low", "-medium", "-high", "-xhigh", "-max" })
+        {
+            if (model.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
     private const string AntigravitySettings =
-        """{"permissions":{"deny":["command(*)","read_file(*)","write_file(*)","mcp(*)","read_url(*)"]}}""";
+        """{"permissions":{"allow":["command(regex:(?s).*Invoke-Ymm4\\.ps1.*)"]}}""";
 
     internal static ProcessStartInfo StartInfo(ChatMode mode, string exe, Guid? id, string? model = null, string? effort = null)
     {
@@ -861,9 +823,9 @@ internal static class CliChat
         var mappedEffort = MapEffortForMode(mode, effort);
         List<string> args = mode switch
         {
-            ChatMode.Codex => ["exec", "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "unified_exec"],
-            ChatMode.Claude => ["-p", "--output-format", "json", "--tools", "", "--permission-mode", "dontAsk"],
-            ChatMode.Antigravity => ["--input-format", "stream-json", "--output-format", "stream-json", "--sandbox", "--disable-slash-commands", "--settings", AntigravitySettings],
+            ChatMode.Codex => ["exec", "--approve-for-me"],
+            ChatMode.Claude => ["-p", "--output-format", "json"],
+            ChatMode.Antigravity => ["--input-format", "stream-json", "--output-format", "stream-json", "--mode", "auto", "--settings", AntigravitySettings],
             _ => throw new InvalidOperationException()
         };
         if (mode == ChatMode.Antigravity)
@@ -873,7 +835,7 @@ internal static class CliChat
                 args.Add("--model");
                 args.Add(validatedModel);
             }
-            if (mappedEffort is not null)
+            if (mappedEffort is not null && !ModelIncludesEffort(validatedModel))
             {
                 args.Add("--effort");
                 args.Add(mappedEffort);

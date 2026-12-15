@@ -1,6 +1,6 @@
 # YMM4 with AI (v0.2-beta)
 
-> **開発版**　このブランチは動作確認中です。配布中のバージョンは [Releases](https://github.com/tarutaru247/YMM4-with-AI/releases) をご覧ください。
+[v0.2.0-beta をダウンロード](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.2.0-beta)
 
 > **導入・更新前に[ライセンス変更のお知らせ](ライセンス変更のお知らせ.md)と[LICENSE](LICENSE)全文をご確認ください。** 利用条件の分かりやすい案内は [Webサイト](https://tarutaru247.net/ymm4-with-ai/terms) にも掲載しています。
 
@@ -13,6 +13,8 @@ Codex / Antigravity / Claude Code などのAIエージェントと接続して�
 > - 本プラグインはゆっくりMovieMaker4 公式とは無関係の非公式プラグインです。
 > - 試験的なプロジェクトのため、仕様変更や不具合が生じる場合があります。本番環境での導入は推奨しません。使用する場合は作業前にプロジェクトのバックアップを取ることをおすすめします。
 > - YMM4 本体のアップデートにより動作しなくなる場合があります。
+
+[更新履歴を見る](CHANGELOG.md)
 
 ## 主な機能
 - **タイムラインの閲覧・再生制御**：タイムライン状態・非表示レイヤー・シーン一覧の取得、シーク・再生・一時停止
@@ -32,7 +34,7 @@ Codex / Antigravity / Claude Code などのAIエージェントと接続して�
 ## 導入
 
 ### 方法 1：`.ymme` で導入（おすすめ）
-1. Releases もしくはbooth（準備中）から `YMM4-with-AI-0.2.0-beta.ymme` をダウンロードします。
+1. [GitHub Releases](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.2.0-beta) から `YMM4-with-AI-0.2.0-beta.ymme` をダウンロードします。
 2. `.ymme` ファイルをダブルクリック、または YMM4 にドラッグ＆ドロップして導入します。
    - `YMM4\user\plugin\Ymm4WithAI\` にプラグイン本体、操作スクリプト、AI 向けドキュメント一式がまとめて配置されます。
 3. YMM4 を起動し、「ツール → with AI 設定」が表示されることを確認してください。
@@ -76,19 +78,27 @@ AIアプリのコマンド実行権限と「ツール → with AI 設定」の�
 
 「ツール → with AI チャット」で「起動」を押すと、選んだAIのCLIが起動します。外部AIアプリを受信待ちにしておく必要はありません。
 
-**設定方法が分からない場合**は、AIアプリで `user/plugin/Ymm4WithAI` フォルダを開き、次の文をそのまま送ってください。
+**設定方法が分からない場合**は、AIアプリで `user/plugin/Ymm4WithAI` フォルダを開き、次の文をそのまま送ってください（AIが導入確認とあわせて、作業に必要な強い権限の内容・リスクを説明し、許可を取ったうえで設定します）。
 
 > [CLI導入ガイド.md](CLI導入ガイド.md) を読んで、CLIをYMM4の内部チャットに接続して。
 
 **自分で設定する場合**
 
-1. PowerShell 7.4以降と、[Codex](https://developers.openai.com/codex/noninteractive/)（`codex`）、[Antigravity](https://antigravity.google/docs/cli/headless/)（`agy`）、[Claude Code](https://code.claude.com/docs/en/cli-reference)（`claude`）のいずれかを導入します。利用するCLIでログインします。内部チャットではプラグインがCLIからJSONで操作要求を受け取り、「with AI 設定」の権限を操作ごとに確認します。CLIにPowerShellの自動実行権限を与える必要はありません。
+1. PowerShell 7.4以降と、[Codex](https://developers.openai.com/codex/noninteractive/)（`codex`）、[Antigravity](https://antigravity.google/docs/cli/headless/)（`agy`）、[Claude Code](https://code.claude.com/docs/en/cli-reference)（`claude`）のいずれかを導入します。利用するCLIでログインし、非対話実行時に `Invoke-Ymm4.ps1` や作業に必要なツールが実行できる権限を確認します。YMM4内の操作権限は「with AI 設定」で別途管理されます。
 2. YMM4を起動し「ツール → with AI 設定 → 内部チャットの接続先」でCLIを選択します。「CLIの場所を確認」で検出した実行ファイルが意図したものか確認して「設定を保存」を押します。PATHの変更後はYMM4を再起動してください。
 3. 編集画面を表示し「ツール → with AI チャット」で送信します。外部AIでの受信開始は不要です。送信待ちの間は取消可能です。1件ずつ順に実行し、1件の制限時間は30分です。失敗や中断時は途中まで編集されている可能性があります。
 
-セッション開始時に `user/plugin/Ymm4WithAI` にある **AI-操作ガイド.md と AI-編集ルール.md の全文**、対象PIDとYMM4のフォルダ、許可設定をCLIに渡します。指示と任意の添付情報、要求された資料や操作結果もCLIに渡します。2文書はUTF-8で保存してください。文書がない場合や空の場合は処理を止めます。待機中は新たな指示を送信しません。操作が必要な場合は、1件の指示でも複数回の応答が発生します。ルールの変更後は新規セッションを開始してください。送信時には文書と会話履歴も入力トークンに含まれ得ます。
+セッション開始時（「起動」押下時）に `user/plugin/Ymm4WithAI` にある **AI-操作ガイド.md と AI-編集ルール.md** の読み込み案内と、対象PID・YMM4のフォルダをCLIに渡します。2ターン目以降は指示と任意の添付情報のみを送信します。2文書はUTF-8で保存してください。文書がない場合や空の場合は処理を止めます。ルールの変更後は「新規セッション」を開始してください。送信時には会話履歴も入力トークンに含まれ得ます。
 
 会話はYMM4の起動中、同じ接続先で継続します。別プロジェクトに移るときは「with AI 設定 → 次回から新しいCLI会話」を押してください。接続先の変更やYMM4の再起動でも新しい会話になります。履歴のクリアは会話のリセットとは別です。既存の外部AI宛ての指示はCLIへ転送されません。
+
+#### 上級者向けの権限設定
+
+権限の影響を理解している方には、信頼できるプロジェクトで、制作に使う機能に合わせてAIに通常より高い権限を与えることをおすすめします。例えば、素材フォルダの読み取り、出力先への書き込み、FFmpegや確認済みのスクリプトの実行を許可すると、素材の変換からタイムラインへの配置までまとめて依頼できます。
+
+ファイルの上書きや意図しない外部送信を防ぐため、対象フォルダと実行するツールを絞り、ネットワークアクセスは用途を確認して許可してください。
+
+内部チャットでも各CLIの権限設定がそのまま活かされます（Codex CLI は `--approve-for-me`、Antigravity CLI は `--mode auto` で起動します。YMM4内で許可する操作は「with AI 設定」で別途指定します）。
 
 ### 3. 外部AIアプリを接続してYMM4の内部チャットから使う（非推奨）
 
