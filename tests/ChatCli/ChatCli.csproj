@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Ymm4WithAI/CliChat.cs" />
+    <Compile Include="../../Ymm4WithAI/BridgeCommands.cs" />
+    <Compile Include="../../Ymm4WithAI/BridgePermissions.cs" />
     <Compile Include="../../Ymm4WithAI/InstructionHub.cs" />
   </ItemGroup>
 </Project>

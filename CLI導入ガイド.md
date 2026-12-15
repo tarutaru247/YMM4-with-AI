@@ -1,16 +1,16 @@
 # YMM4 with AI のCLI導入ガイド
 
-「with AI チャット」から指示を送ったときに、指定したAIのCLIを起動するための手順です。外部AIアプリのチャットから直接編集を依頼する場合は、この設定は不要です。
+YMM4の「with AI チャット」にCLIを接続する手順です。外部AIアプリのチャットから直接編集を依頼する場合は、この設定は不要です。
 
 ## 1. 接続するAIと環境を確認する
 
-導入を依頼されたAIは、利用者が指定したCLIだけを対象にします。アプリ名だけでは特定できない場合は、下の表から選んでもらってください。
+利用者が接続先を指定した場合は、その指定を優先してください。指定がなければ、依頼を受けたアプリに対応するCLIを選びます。Codexなら `codex`、Antigravityなら `agy`、Claude Codeなら `claude` です。接続先を特定できない場合だけ、下の表から選んでもらってください。
 
 | 接続先 | コマンド | プラグインが使う機能 |
 | --- | --- | --- |
-| [Codex CLI](https://developers.openai.com/codex/noninteractive/) | `codex` | `exec --sandbox read-only --json` |
-| [Antigravity CLI](https://antigravity.google/docs/cli/headless/) | `agy` | `--input-format stream-json --output-format stream-json` |
-| [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) | `claude` | `-p --output-format json` |
+| [Codex CLI](https://developers.openai.com/codex/noninteractive/) | `codex` | `exec --sandbox read-only --disable shell_tool --disable unified_exec --json` |
+| [Antigravity CLI](https://antigravity.google/docs/cli/headless/) | `agy` | `--input-format stream-json --output-format stream-json --sandbox --disable-slash-commands --settings` |
+| [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) | `claude` | `-p --output-format json --tools "" --permission-mode dontAsk` |
 
 Windows版のPowerShellで次を実行します。例はCodex用です。ほかの接続先では `codex` を表のコマンドに置き換えます。
 
@@ -28,7 +28,7 @@ PowerShell 7.4以降が必要です。対象の実行ファイルが見つかっ
 1. PowerShellが不足している場合は [WindowsへのPowerShellのインストール](https://learn.microsoft.com/ja-jp/powershell/scripting/install/install-powershell-on-windows) を参照します。CLIが不足している場合は表の公式資料から対象製品の最新のWindows向け導入手順を確認し、その手順でインストールします。
 2. YMM4は環境変数 `PATH` の各フォルダ、`%USERPROFILE%\.local\bin`、`%APPDATA%\npm` の順に、各フォルダ内の `.exe`、`.cmd` を探します。PowerShellの別名やWSL内のコマンドだけでは検出されません。必要なら実行ファイルがあるフォルダをユーザーのPATHに追加し、新しいターミナルで確認します。
 3. 対象CLIを起動し、公式の案内に従って利用者本人がログインします。パスワードや認証コードをチャットに貼り付ける必要はありません。
-4. 非対話実行時に、このフォルダから `pwsh` で `Invoke-Ymm4.ps1` を実行できるか確認します。権限不足の場合は必要な操作を特定し、利用者に説明してください。CLIの許可設定とYMM4の編集権限は別です。
+4. 内部チャットではCLIの返したJSONをYMM4が検証して操作します。PowerShellの自動承認や全アクセスの許可は不要です。下記の起動オプションに対応するCLIを使用してください。
 
 ## 3. 利用者がYMM4で接続先を選ぶ
 
@@ -40,7 +40,7 @@ AIは次の操作を利用者に案内してください。作業中のプロジ
 
 ## 4. 内部チャットで接続を試す
 
-送信時に指示、操作ガイド、編集ルール、対象のフォルダとプロセスID、選択した添付情報がCLIに渡ります。利用中のAIの利用枠を消費する場合があります。
+「起動」を押すと操作ガイド、編集ルール、対象のフォルダとプロセスID、許可設定がCLIに渡ります。送信時には指示と、閲覧を許可して添付を選択した場合のタイムライン情報が渡ります。必要な資料と操作結果も同じCLIに渡ります。利用中のAIの利用枠を消費する場合があります。
 
 「ツール → with AI チャット」で次の文を送ります。外部AIアプリでの継続受信は不要です。
 

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 開いているYMM4プロジェクトをローカルから操作します。
 .DESCRIPTION
@@ -15,7 +15,7 @@ param(
     [ValidateSet(
         'status', 'capabilities',
         'wait-instruction', 'instructions', 'reply-instruction',
-        'timeline', 'characters', 'scenes', 'plugins', 'get-item',
+        'timeline', 'characters', 'scenes', 'plugins', 'get-item', 'get-items', 'batch',
         'seek', 'play', 'pause',
         'add-text', 'add-media', 'add-voice', 'add-item',
         'add-effect', 'set-effect', 'remove-effect',
@@ -75,6 +75,12 @@ param(
 
     [guid]$ItemId,
 
+    [guid[]]$ItemIds,
+
+    [object[]]$Commands,
+
+    [switch]$IncludeDetails,
+
     [string]$FilePath,
 
     [ValidateRange(0, [int]::MaxValue)]
@@ -97,6 +103,8 @@ $ErrorActionPreference = 'Stop'
 $required = switch ($Command) {
     'reply-instruction' { 'InstructionId', 'Text' }
     'get-item' { 'ItemId' }
+    'get-items' { 'ItemIds' }
+    'batch' { 'Commands' }
     'seek' { 'Frame' }
     'add-text' { 'Frame', 'Length', 'Layer', 'Text' }
     'add-media' { 'Frame', 'Layer', 'FilePath' }
@@ -130,7 +138,7 @@ if ($Command -eq 'set-voice' -and -not $PSBoundParameters.ContainsKey('Text') -a
 }
 
 $request = @{ command = $Command; offset = $Offset }
-foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status') {
+foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'ItemIds', 'Commands', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status') {
     if ($PSBoundParameters.ContainsKey($name)) {
         $key = $name.Substring(0, 1).ToLowerInvariant() + $name.Substring(1)
         $request[$key] = $PSBoundParameters[$name]
@@ -138,6 +146,9 @@ foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'Tran
 }
 if ($PSBoundParameters.ContainsKey('PendingOnly')) {
     $request['pendingOnly'] = [bool]$PendingOnly
+}
+if ($PSBoundParameters.ContainsKey('IncludeDetails')) {
+    $request['includeDetails'] = [bool]$IncludeDetails
 }
 
 $exe = Get-Item -LiteralPath (Join-Path $Ymm4Directory 'YukkuriMovieMaker.exe') -ErrorAction SilentlyContinue
@@ -211,6 +222,8 @@ $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $pipeName,
     [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
 $timeoutSecondsForPipe = if ($Command -eq 'wait-instruction') {
     ($PSBoundParameters.ContainsKey('TimeoutSeconds') ? $TimeoutSeconds : 30) + 10
+} elseif ($Command -eq 'batch') {
+    125
 } else {
     35
 }
@@ -218,7 +231,7 @@ $timeout = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds($tim
 
 try {
     $pipe.Connect(2000)
-    $body = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Compress -Depth 6))
+    $body = [Text.Encoding]::UTF8.GetBytes(($request | ConvertTo-Json -Compress -Depth 10))
     $header = [BitConverter]::GetBytes([int]$body.Length)
     $payload = [byte[]]($credentials + $header + $body)
     [void]$pipe.WriteAsync([ReadOnlyMemory[byte]]::new($payload), $timeout.Token).AsTask().GetAwaiter().GetResult()

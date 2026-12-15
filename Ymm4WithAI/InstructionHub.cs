@@ -15,7 +15,11 @@ internal sealed record InstructionContext(
     double Fps,
     int CurrentFrame,
     int TimelineLength,
-    object[] SelectedItems);
+    object[] SelectedItems,
+    object? Permissions = null,
+    int? TimelineItemCount = null,
+    object[]? TimelineItems = null,
+    string[]? Characters = null);
 
 internal sealed record InstructionEntry(
     Guid Id,
@@ -42,7 +46,11 @@ internal sealed record InstructionEntry(
             currentFrame = Context.CurrentFrame,
             timelineLength = Context.TimelineLength,
             selectedItemCount = Context.SelectedItems.Length,
-            selectedItems = Context.SelectedItems
+            selectedItems = Context.SelectedItems,
+            permissions = Context.Permissions,
+            timelineItemCount = Context.TimelineItemCount,
+            timelineItems = Context.TimelineItems,
+            characters = Context.Characters
         }
     };
 

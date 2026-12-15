@@ -39,22 +39,13 @@ public sealed class InstructionView : UserControl
         "Claude Code CLI"
     ];
 
-    private static readonly string[] EffortLabels =
-    [
-        "Effort: medium",
-        "Effort: low",
-        "Effort: high",
-        "Effort: xhigh",
-        "Effort: max",
-        "Effort: none",
-        "Effort: 既定"
-    ];
-
     private readonly ComboBox modeCombo;
-    private readonly Grid agyOptionsBar;
+    private readonly Grid cliOptionsBar;
     private readonly ComboBox modelCombo;
     private readonly Button refreshModelsButton;
     private readonly ComboBox effortCombo;
+    private string[] activeEfforts = CliChat.GetSupportedEfforts(ChatMode.Antigravity);
+    private ChatMode lastOptionsMode = ChatMode.External;
     private readonly Border statusBadge;
     private readonly TextBlock statusDot;
     private readonly TextBlock statusText;
@@ -64,12 +55,15 @@ public sealed class InstructionView : UserControl
     private readonly Button disconnectButton;
     private readonly ScrollViewer historyScroll;
     private readonly StackPanel historyPanel;
+    private readonly StackPanel inputAreaPanel;
+    private readonly Button launchSessionButton;
     private readonly CheckBox attachContextCheck;
     private readonly TextBox inputBox;
     private readonly TextBlock feedbackText;
     private Window? settingsWindow;
     private bool isSyncingMode;
     private bool isSyncingOptions;
+    private bool wasSessionReady;
     private int lastEntryCount;
 
     public InstructionView()
@@ -118,32 +112,32 @@ public sealed class InstructionView : UserControl
         topBar.Children.Add(modeCombo);
         headerStack.Children.Add(topBar);
 
-        // Row 1.5: Antigravity CLI model & effort quick selector
-        agyOptionsBar = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-        agyOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        agyOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        agyOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Row 1.5: CLI model & effort quick selector (Antigravity / Codex / Claude)
+        cliOptionsBar = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        cliOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        cliOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cliOptionsBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         modelCombo = new ComboBox
         {
             IsEditable = true,
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Antigravity CLI のモデル（空欄＝既定）。右の「取得」で一覧読込、変更後にEnterまたはフォーカス移動で保存"
+            ToolTip = "CLIモデル（空欄＝既定）。変更後にEnterまたはフォーカス移動で保存"
         };
-        modelCombo.SelectionChanged += (_, _) => SaveModelFromQuickBar();
+        modelCombo.DropDownClosed += (_, _) => SaveModelFromQuickBar();
         modelCombo.LostKeyboardFocus += (_, _) => SaveModelFromQuickBar();
         modelCombo.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { SaveModelFromQuickBar(); e.Handled = true; }
         };
         Grid.SetColumn(modelCombo, 0);
-        agyOptionsBar.Children.Add(modelCombo);
+        cliOptionsBar.Children.Add(modelCombo);
 
         refreshModelsButton = new Button
         {
             Content = "取得",
-            ToolTip = "agy models からモデル一覧を取得",
+            ToolTip = "選択中のCLIからモデル一覧を取得",
             Padding = new Thickness(6, 1, 6, 1),
             Margin = new Thickness(4, 0, 0, 0),
             FontSize = 11,
@@ -151,20 +145,19 @@ public sealed class InstructionView : UserControl
         };
         refreshModelsButton.Click += async (_, _) => await LoadModelsAsync();
         Grid.SetColumn(refreshModelsButton, 1);
-        agyOptionsBar.Children.Add(refreshModelsButton);
+        cliOptionsBar.Children.Add(refreshModelsButton);
 
         effortCombo = new ComboBox
         {
-            ItemsSource = EffortLabels,
             FontSize = 11,
             Margin = new Thickness(4, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Antigravity CLI の思考量（Effort）"
+            ToolTip = "CLIの思考量（Effort）"
         };
         effortCombo.SelectionChanged += OnEffortSelectionChanged;
         Grid.SetColumn(effortCombo, 2);
-        agyOptionsBar.Children.Add(effortCombo);
-        headerStack.Children.Add(agyOptionsBar);
+        cliOptionsBar.Children.Add(effortCombo);
+        headerStack.Children.Add(cliOptionsBar);
 
         // Row 2: Status badge + CLI session/disconnect controls
         var statusBar = new DockPanel();
@@ -245,15 +238,33 @@ public sealed class InstructionView : UserControl
         Grid.SetRow(historyBorder, 1);
         root.Children.Add(historyBorder);
 
-        // Input area
+        // Footer area: either big Launch button (CLI pre-session) or normal input area
         var footer = new StackPanel();
+
+        launchSessionButton = new Button
+        {
+            Content = "起動（ガイド・編集ルールを読み込んでセッション開始）",
+            Height = 64,
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+            Background = ConnectedBrush,
+            BorderThickness = new Thickness(0),
+            Cursor = Cursors.Hand,
+            Margin = new Thickness(0, 2, 0, 2),
+            ToolTip = "CLIを起動して AI-操作ガイド.md と AI-編集ルール.md を事前読込します"
+        };
+        launchSessionButton.Click += OnLaunchSessionClick;
+        footer.Children.Add(launchSessionButton);
+
+        inputAreaPanel = new StackPanel();
         attachContextCheck = new CheckBox
         {
-            Content = "現在の再生位置・選択中アイテムを添付する",
+            Content = "現在の再生位置・タイムライン概要・選択中アイテムを添付する",
             IsChecked = true,
             Margin = new Thickness(0, 0, 0, 6)
         };
-        footer.Children.Add(attachContextCheck);
+        inputAreaPanel.Children.Add(attachContextCheck);
 
         var inputGrid = new Grid();
         inputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -284,7 +295,8 @@ public sealed class InstructionView : UserControl
         Grid.SetColumn(sendButton, 1);
         inputGrid.Children.Add(sendButton);
 
-        footer.Children.Add(inputGrid);
+        inputAreaPanel.Children.Add(inputGrid);
+        footer.Children.Add(inputAreaPanel);
 
         feedbackText = new TextBlock
         {
@@ -408,7 +420,7 @@ public sealed class InstructionView : UserControl
             }
             if (selected != ChatMode.External) CliChat.Resolve(selected);
             CliChat.Reset();
-            (current with { Mode = selected }).Save();
+            (current with { Mode = selected, CliModel = "" }).Save();
             InstructionHub.SettingsChanged();
             feedbackText.Text = selected == ChatMode.External
                 ? "接続先を外部AI（アプリ接続）に切り替えました。"
@@ -430,15 +442,26 @@ public sealed class InstructionView : UserControl
         finally { isSyncingMode = false; }
     }
 
-    private void SyncAgyOptions(BridgePermissions perms)
+    private void SyncCliOptions(BridgePermissions perms)
     {
         isSyncingOptions = true;
         try
         {
+            if (lastOptionsMode != perms.Mode)
+            {
+                lastOptionsMode = perms.Mode;
+                activeEfforts = CliChat.GetSupportedEfforts(perms.Mode);
+                effortCombo.ItemsSource = activeEfforts
+                    .Select(e => e == "default" ? "Effort: 既定" : $"Effort: {e}")
+                    .ToArray();
+                modelCombo.Items.Clear();
+                foreach (var preset in CliChat.GetPresetModels(perms.Mode)) modelCombo.Items.Add(preset);
+            }
+            refreshModelsButton.Visibility = perms.Mode is ChatMode.Codex or ChatMode.Antigravity ? Visibility.Visible : Visibility.Collapsed;
             var desiredModel = perms.CliModel ?? "";
             if ((modelCombo.Text ?? "") != desiredModel)
                 modelCombo.Text = desiredModel;
-            int effortIndex = Array.IndexOf(CliChat.SupportedEfforts, perms.CliEffort);
+            int effortIndex = Array.IndexOf(activeEfforts, perms.CliEffort);
             int targetIdx = effortIndex >= 0 ? effortIndex : 0;
             if (effortCombo.SelectedIndex != targetIdx)
                 effortCombo.SelectedIndex = targetIdx;
@@ -448,8 +471,8 @@ public sealed class InstructionView : UserControl
 
     private void OnEffortSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (isSyncingOptions || effortCombo.SelectedIndex < 0 || effortCombo.SelectedIndex >= CliChat.SupportedEfforts.Length) return;
-        var effort = CliChat.SupportedEfforts[effortCombo.SelectedIndex];
+        if (isSyncingOptions || effortCombo.SelectedIndex < 0 || effortCombo.SelectedIndex >= activeEfforts.Length) return;
+        var effort = activeEfforts[effortCombo.SelectedIndex];
         var current = BridgePermissions.Current;
         if (current.CliEffort == effort) return;
         try
@@ -461,7 +484,7 @@ public sealed class InstructionView : UserControl
         catch (Exception error)
         {
             feedbackText.Text = $"設定を保存できませんでした: {error.Message}";
-            SyncAgyOptions(current);
+            SyncCliOptions(current);
         }
     }
 
@@ -482,7 +505,7 @@ public sealed class InstructionView : UserControl
         catch (Exception error)
         {
             feedbackText.Text = $"モデル設定を保存できませんでした: {error.Message}";
-            SyncAgyOptions(current);
+            SyncCliOptions(current);
         }
     }
 
@@ -492,7 +515,9 @@ public sealed class InstructionView : UserControl
         feedbackText.Text = "モデル一覧を取得しています…";
         try
         {
-            var models = await CliChat.ListAntigravityModelsAsync();
+            var requestedMode = BridgePermissions.Current.Mode;
+            var models = await CliChat.ListModelsAsync(requestedMode);
+            if (BridgePermissions.Current.Mode != requestedMode) { feedbackText.Text = ""; return; }
             isSyncingOptions = true;
             try
             {
@@ -559,6 +584,23 @@ public sealed class InstructionView : UserControl
         catch { return false; }
     }
 
+    private void OnLaunchSessionClick(object sender, RoutedEventArgs e)
+    {
+        var mode = BridgePermissions.Current.Mode;
+        if (mode == ChatMode.External) return;
+        try
+        {
+            CliChat.Resolve(mode);
+            feedbackText.Text = $"{mode} CLI を起動し、ガイド・編集ルールを読み込んでいます…";
+            _ = CliChat.StartSessionAsync(mode);
+            RefreshView();
+        }
+        catch (Exception error)
+        {
+            feedbackText.Text = $"起動できませんでした: {error.Message}";
+        }
+    }
+
     private void RefreshView()
     {
         int waiting = InstructionHub.WaitingClientCount;
@@ -566,46 +608,82 @@ public sealed class InstructionView : UserControl
         var perms = BridgePermissions.Current;
         var mode = perms.Mode;
         SyncModeCombo(mode);
-        SyncAgyOptions(perms);
-        agyOptionsBar.Visibility = mode == ChatMode.Antigravity ? Visibility.Visible : Visibility.Collapsed;
+        SyncCliOptions(perms);
+        cliOptionsBar.Visibility = mode != ChatMode.External ? Visibility.Visible : Visibility.Collapsed;
 
         var active = entries.Where(e => e.Mode == mode).ToArray();
         if (mode != ChatMode.External) waiting = 0;
         int pending = active.Count(e => e.Status == InstructionStatus.Pending);
         int received = active.Count(e => e.Status == InstructionStatus.Received);
         int working = active.Count(e => e.Status == InstructionStatus.InProgress);
+        bool cliStarting = mode != ChatMode.External && CliChat.IsStarting;
         bool cliRunning = mode != ChatMode.External && CliChat.IsRunning;
-        bool busy = received + working > 0 || cliRunning;
+        bool hasSession = mode != ChatMode.External && CliChat.HasSession;
+        bool busy = received + working > 0 || cliRunning || cliStarting;
 
         Brush stateBrush;
         if (mode != ChatMode.External)
         {
             bool cliReady = IsCliAvailable(mode);
-            if (busy)
+            if (cliStarting)
+            {
+                stateBrush = InProgressBrush;
+                statusText.Text = $"{mode} CLI・起動中（ガイド・ルール読込中…）";
+            }
+            else if (busy)
             {
                 stateBrush = InProgressBrush;
                 statusText.Text = $"{mode} CLI・処理中" + (pending > 0 ? $"（待機 {pending}件）" : "");
             }
-            else if (cliReady)
+            else if (hasSession && cliReady)
             {
                 stateBrush = ConnectedBrush;
-                statusText.Text = $"{mode} CLI・接続中" + (CliChat.HasSession ? "（会話継続中）" : "（新規セッション）");
+                statusText.Text = $"{mode} CLI・接続中（準備完了）";
+            }
+            else if (cliReady)
+            {
+                stateBrush = IdleBrush;
+                statusText.Text = $"{mode} CLI・未起動（「起動」で開始）";
             }
             else
             {
                 stateBrush = IdleBrush;
                 statusText.Text = $"{mode} CLI・未接続（CLI未検出）";
             }
+
             statusText.ToolTip = cliReady
-                ? "送信時にCLIを起動します。「新規セッション」で会話リセット、「接続解除」で外部AIに戻せます。"
+                ? "「起動」でガイド・編集ルールを事前読込してセッションを開始します。「新規セッション」でリセットできます。"
                 : "CLIの実行ファイルが見つかりません。「設定」から確認してください。";
             cliActionPanel.Visibility = Visibility.Visible;
-            newSessionButton.IsEnabled = !busy;
+            newSessionButton.IsEnabled = !busy && hasSession;
             stopButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+
+            bool showInput = hasSession;
+            launchSessionButton.Visibility = showInput ? Visibility.Collapsed : Visibility.Visible;
+            inputAreaPanel.Visibility = showInput ? Visibility.Visible : Visibility.Collapsed;
+            launchSessionButton.IsEnabled = !cliStarting && cliReady;
+            launchSessionButton.Content = cliStarting
+                ? "起動中…（ガイド・編集ルールを読み込んでいます）"
+                : cliReady ? "起動" : "起動（CLI未検出・設定を確認）";
+            launchSessionButton.Background = cliStarting ? InProgressBrush : cliReady ? ConnectedBrush : IdleBrush;
+
+            if (!wasSessionReady && showInput)
+            {
+                feedbackText.Text = $"{mode} CLI の準備が完了しました。指示を入力して送信できます。";
+                inputBox.Focus();
+            }
+            else if (!cliStarting && !string.IsNullOrWhiteSpace(CliChat.LastStartError) && !hasSession)
+            {
+                feedbackText.Text = $"起動エラー: {CliChat.LastStartError}";
+            }
+            wasSessionReady = showInput;
         }
         else
         {
             cliActionPanel.Visibility = Visibility.Collapsed;
+            launchSessionButton.Visibility = Visibility.Collapsed;
+            inputAreaPanel.Visibility = Visibility.Visible;
+            wasSessionReady = false;
             if (busy)
             {
                 stateBrush = InProgressBrush;

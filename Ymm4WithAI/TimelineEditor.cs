@@ -37,7 +37,10 @@ internal sealed record EditRequest(
     Guid? InstructionId = null,
     int? TimeoutSeconds = null,
     bool? PendingOnly = null,
-    string? Status = null);
+    string? Status = null,
+    bool? IncludeDetails = null,
+    Guid[]? ItemIds = null,
+    JsonElement[]? Commands = null);
 
 internal sealed class TimelineEditor(object editor, TimelineViewModel view, Timeline timeline)
 {
@@ -89,11 +92,12 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
     {
         switch (request.Command)
         {
-            case "timeline": return ReadTimeline(request.Offset);
+            case "timeline": return ReadTimeline(request.Offset, request.IncludeDetails == true);
             case "characters": return ListCharacters();
             case "scenes": return ListScenes();
             case "plugins": return DescribePlugins(request.Kind);
             case "get-item": return GetItem(request.ItemId);
+            case "get-items": return GetItems(request.ItemIds);
             case "seek":
                 timeline.CurrentFrame = NonnegativeFrame(request.Frame);
                 view.ContainFrameInViewport(timeline.CurrentFrame);
@@ -146,7 +150,7 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
         }
     }
 
-    private object ReadTimeline(int offset)
+    private object ReadTimeline(int offset, bool includeDetails = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         int[] hiddenLayers = timeline.LayerSettings.Items
@@ -167,9 +171,26 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
             hiddenLayers,
             itemCount = timeline.Items.Count,
             offset,
-            items = timeline.Items.Skip(offset).Take(50).Select(Describe).ToArray()
+            items = timeline.Items.Skip(offset).Take(50)
+                .Select(i => includeDetails ? DescribeDetailed(i) : Describe(i))
+                .ToArray()
         };
     }
+
+    private object GetItems(Guid[]? itemIds)
+    {
+        if (itemIds is null || itemIds.Length == 0)
+            throw new ArgumentException("ItemIds must contain at least one item ID.");
+        if (itemIds.Length > 50)
+            throw new ArgumentException("ItemIds accepts at most 50 item IDs per call.");
+        return new
+        {
+            items = itemIds.Select(id => DescribeDetailed(FindItem(id))).ToArray()
+        };
+    }
+
+    internal static string[] GetCharacterNames() =>
+        CharacterList.Select(c => c.Name).Where(n => !string.IsNullOrEmpty(n)).ToArray();
 
     private static object ListCharacters() => new
     {

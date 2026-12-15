@@ -28,6 +28,7 @@ public sealed class BridgePlugin : IToolPlugin
 
     static BridgePlugin()
     {
+        CliChat.HostRequest = BridgeServer.ExecuteCliAsync;
         CliChat.EnsureEditingRules();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => CliChat.Stop();
     }
@@ -73,7 +74,7 @@ public sealed class BridgeView : UserControl
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4)
         });
 
-        panel.Children.Add(new TextBlock { Text = "Antigravity CLI モデル（空欄でCLI既定）", Margin = new Thickness(0, 8, 0, 4) });
+        panel.Children.Add(new TextBlock { Text = "CLI モデル（空欄でCLI既定）", Margin = new Thickness(0, 8, 0, 4) });
         var modelRow = new DockPanel();
         var fetchModels = new Button
         {
@@ -88,19 +89,43 @@ public sealed class BridgeView : UserControl
         {
             IsEditable = true,
             Text = current.CliModel,
-            ToolTip = "空欄ならCLI既定。「一覧取得」で agy models から候補を取得できます。"
+            ToolTip = "空欄ならCLI既定。Codex・Antigravity CLIでは「一覧取得」で候補を取得できます（Claude例: sonnet / opus / haiku）。"
         };
         modelRow.Children.Add(modelBox);
         panel.Children.Add(modelRow);
 
-        panel.Children.Add(new TextBlock { Text = "Antigravity CLI 思考量（Effort）", Margin = new Thickness(0, 8, 0, 4) });
-        var effortValues = CliChat.SupportedEfforts;
-        var effortLabels = new[] { "medium（推奨・既定）", "low（高速）", "high", "xhigh", "max", "none", "CLI既定" };
-        var effortIndex = Array.IndexOf(effortValues, current.CliEffort);
-        var effortBox = new ComboBox
+        panel.Children.Add(new TextBlock { Text = "CLI 思考量（Effort）", Margin = new Thickness(0, 8, 0, 4) });
+        var effortBox = new ComboBox();
+        string[] activeEfforts = CliChat.GetSupportedEfforts(current.Mode);
+        void SyncCliOptionControls(ChatMode targetMode, string desiredEffort)
         {
-            ItemsSource = effortLabels,
-            SelectedIndex = effortIndex >= 0 ? effortIndex : 0
+            fetchModels.IsEnabled = targetMode is ChatMode.Codex or ChatMode.Antigravity;
+            activeEfforts = CliChat.GetSupportedEfforts(targetMode);
+            var labels = activeEfforts.Select(e => e switch
+            {
+                "medium" => "medium（推奨・既定）",
+                "low" => "low（高速）",
+                "default" => "CLI既定",
+                _ => e
+            }).ToArray();
+            effortBox.ItemsSource = labels;
+            int idx = Array.IndexOf(activeEfforts, desiredEffort);
+            effortBox.SelectedIndex = idx >= 0 ? idx : 0;
+            {
+                var prevText = targetMode == current.Mode ? current.CliModel : "";
+                modelBox.Items.Clear();
+                foreach (var preset in CliChat.GetPresetModels(targetMode)) modelBox.Items.Add(preset);
+                modelBox.Text = prevText;
+            }
+        }
+        SyncCliOptionControls(current.Mode, current.CliEffort);
+        mode.SelectionChanged += (_, _) =>
+        {
+            if (mode.SelectedIndex < 0) return;
+            var currentEffort = effortBox.SelectedIndex >= 0 && effortBox.SelectedIndex < activeEfforts.Length
+                ? activeEfforts[effortBox.SelectedIndex]
+                : current.CliEffort;
+            SyncCliOptionControls((ChatMode)mode.SelectedIndex, currentEffort);
         };
         panel.Children.Add(effortBox);
 
@@ -118,7 +143,9 @@ public sealed class BridgeView : UserControl
             result.Text = "モデル一覧を取得しています…";
             try
             {
-                var models = await CliChat.ListAntigravityModelsAsync();
+                var requestedMode = (ChatMode)mode.SelectedIndex;
+                var models = await CliChat.ListModelsAsync(requestedMode);
+                if ((ChatMode)mode.SelectedIndex != requestedMode) { result.Text = ""; return; }
                 var currentText = modelBox.Text;
                 modelBox.Items.Clear();
                 modelBox.Items.Add("");
@@ -130,7 +157,7 @@ public sealed class BridgeView : UserControl
             {
                 result.Text = $"モデル一覧を取得できませんでした: {ex.Message}";
             }
-            finally { fetchModels.IsEnabled = true; }
+            finally { fetchModels.IsEnabled = (ChatMode)mode.SelectedIndex is ChatMode.Codex or ChatMode.Antigravity; }
         };
         check.Click += (_, _) =>
         {
@@ -148,8 +175,8 @@ public sealed class BridgeView : UserControl
             {
                 var selected = (ChatMode)mode.SelectedIndex;
                 var selectedModel = (modelBox.Text ?? "").Trim();
-                var selectedEffort = effortBox.SelectedIndex >= 0 && effortBox.SelectedIndex < effortValues.Length
-                    ? effortValues[effortBox.SelectedIndex]
+                var selectedEffort = effortBox.SelectedIndex >= 0 && effortBox.SelectedIndex < activeEfforts.Length
+                    ? activeEfforts[effortBox.SelectedIndex]
                     : "medium";
                 if (selected != BridgePermissions.Current.Mode)
                 {
@@ -162,7 +189,7 @@ public sealed class BridgeView : UserControl
                 InstructionHub.SettingsChanged();
                 result.Text = "設定を保存しました。";
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             {
                 result.Text = $"設定を保存できませんでした。{error.Message}";
             }
@@ -182,7 +209,7 @@ public sealed class BridgeView : UserControl
 
 internal static class BridgeServer
 {
-    private const int MaxRequestBytes = 64 * 1024;
+    private const int MaxRequestBytes = 256 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All)
@@ -316,7 +343,8 @@ internal static class BridgeServer
             }
             else
             {
-                using var execTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                int execSeconds = request.Command == "batch" ? 120 : 30;
+                using var execTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(execSeconds));
                 var app = Application.Current
                     ?? throw new InvalidOperationException("YMM4 is starting.");
                 var operation = await app.Dispatcher.InvokeAsync(
@@ -347,7 +375,33 @@ internal static class BridgeServer
         }
     }
 
-    private static async Task<object> ExecuteAsync(Application app, EditRequest request)
+    internal static async Task<string> ExecuteCliAsync(ChatMode mode, string json, CancellationToken token)
+    {
+        if (mode == ChatMode.External || System.Text.Encoding.UTF8.GetByteCount(json) > MaxRequestBytes)
+            throw new InvalidDataException("不正なCLI操作要求です。");
+        var request = JsonSerializer.Deserialize<EditRequest>(json, Json)
+            ?? throw new InvalidDataException("操作要求が空です。");
+        if (request.Command is "instructions" or "wait-instruction" or "reply-instruction")
+            throw new UnauthorizedAccessException("内部チャットでは受信・返信コマンドは使えません。");
+
+        var app = Application.Current ?? throw new InvalidOperationException("YMM4 is starting.");
+        var operation = await app.Dispatcher.InvokeAsync(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (BridgePermissions.Current.Mode != mode)
+                throw new InvalidOperationException("接続先が変更されたため、操作を停止しました。");
+            using var doc = JsonDocument.Parse(json);
+            BridgeCommands.CheckCliRequest(doc.RootElement, BridgePermissions.Current);
+            return ExecuteAsync(app, request, token);
+        }, DispatcherPriority.Normal, token);
+        var result = await operation;
+        var response = JsonSerializer.Serialize(new { ok = true, result }, Json);
+        if (System.Text.Encoding.UTF8.GetByteCount(response) > 256 * 1024)
+            throw new InvalidDataException("操作結果が大きすぎます。実行済みの操作は繰り返さず、取得範囲を絞ってください。");
+        return response;
+    }
+
+    private static async Task<object> ExecuteAsync(Application app, EditRequest request, CancellationToken token = default)
     {
         if (request.Command == "status")
         {
@@ -382,7 +436,128 @@ internal static class BridgeServer
         if (view is null || TimelineField.GetValue(view) is not Timeline timeline)
             throw new InvalidOperationException("No active YMM4 timeline.");
 
+        if (request.Command == "batch")
+            return await ExecuteBatchAsync(app, request.Commands, permissions, token);
+
         return await new TimelineEditor(editor!, view, timeline).ExecuteAsync(request);
+    }
+
+    private static async Task<object> ExecuteBatchAsync(Application app, JsonElement[]? commands, BridgePermissions permissions, CancellationToken token)
+    {
+        if (commands is null || commands.Length == 0)
+            throw new ArgumentException("Commands must contain at least one command object.");
+        if (commands.Length > 50)
+            throw new ArgumentException("batch accepts at most 50 commands per call.");
+
+        if (ActiveMainViewModel is null || ActiveTimelineViewModel is null || TimelineField is null)
+            throw new InvalidOperationException("This YMM4 version is incompatible with the bridge.");
+        var editor = ActiveMainViewModel.Invoke(app, null);
+        if (editor is not null && !HasVisibleEditor(app, editor))
+            throw new InvalidOperationException("Show the active YMM4 editor window on the user's desktop before editing.");
+        var view = editor is null ? null : ActiveTimelineViewModel.GetValue(editor) as TimelineViewModel;
+        if (view is null || TimelineField.GetValue(view) is not Timeline timeline)
+            throw new InvalidOperationException("No active YMM4 timeline.");
+
+        var timelineEditor = new TimelineEditor(editor!, view, timeline);
+        var results = new List<object>(commands.Length);
+        var createdIds = new Guid?[commands.Length];
+
+        for (int i = 0; i < commands.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!ReferenceEquals(permissions, BridgePermissions.Current))
+                throw new InvalidOperationException("設定が変更されたため、一括処理を停止しました。");
+            var rawElement = commands[i];
+            if (rawElement.ValueKind != JsonValueKind.Object)
+                throw new ArgumentException($"Command at index {i} must be a JSON object.");
+
+            var resolvedJson = ResolveBatchItemRef(rawElement, createdIds, i);
+            var subRequest = JsonSerializer.Deserialize<EditRequest>(resolvedJson, Json)
+                ?? throw new ArgumentException($"Invalid command object at index {i}.");
+
+            if (subRequest.Command is "batch" or "wait-instruction" or "instructions" or "reply-instruction")
+                throw new ArgumentException($"Command '{subRequest.Command}' is not allowed inside batch (index {i}).");
+            if (string.IsNullOrEmpty(subRequest.Command) || !BridgeCommands.TryGet(subRequest.Command, out var subInfo) || subInfo is null)
+                throw new ArgumentException($"Unknown command '{subRequest.Command}' at index {i}.");
+            if (!permissions.Allows(subInfo.Permission))
+                throw new UnauthorizedAccessException($"Command '{subRequest.Command}' (index {i}) is disabled in {BridgePlugin.SettingsName}.");
+
+            try
+            {
+                object subResult = subRequest.Command switch
+                {
+                    "status" => new
+                    {
+                        processId = Environment.ProcessId,
+                        version = typeof(YukkuriMovieMaker.App).Assembly.GetName().Version?.ToString(),
+                        editorWindowVisible = HasVisibleEditor(app, editor),
+                        protocolVersion = 2,
+                        pendingInstructions = InstructionHub.PendingCount,
+                        waitingClients = InstructionHub.WaitingClientCount
+                    },
+                    "capabilities" => BridgeCommands.Describe(permissions),
+                    _ => await timelineEditor.ExecuteAsync(subRequest)
+                };
+
+                createdIds[i] = TryExtractItemId(subResult);
+                results.Add(new { index = i, command = subRequest.Command, ok = true, result = subResult });
+            }
+            catch (Exception ex)
+            {
+                results.Add(new { index = i, command = subRequest.Command, ok = false, error = ex.GetBaseException().Message });
+                return new
+                {
+                    totalCount = commands.Length,
+                    completedCount = i,
+                    stoppedOnError = true,
+                    failedIndex = i,
+                    error = ex.GetBaseException().Message,
+                    results
+                };
+            }
+        }
+
+        return new
+        {
+            totalCount = commands.Length,
+            completedCount = commands.Length,
+            stoppedOnError = false,
+            results
+        };
+    }
+
+    private static string ResolveBatchItemRef(JsonElement element, Guid?[] previousIds, int currentIndex)
+    {
+        if (!element.TryGetProperty("itemId", out var idProp) || idProp.ValueKind != JsonValueKind.String)
+            return element.GetRawText();
+
+        var text = idProp.GetString();
+        if (string.IsNullOrEmpty(text) || text[0] != '$')
+            return element.GetRawText();
+
+        if (!int.TryParse(text[1..], out int refIndex) || refIndex < 0 || refIndex >= currentIndex)
+            throw new ArgumentException($"Invalid itemId reference '{text}' at batch index {currentIndex}.");
+        if (previousIds[refIndex] is not Guid resolvedGuid)
+            throw new ArgumentException($"Batch step {refIndex} did not produce an itemId for reference '{text}' at index {currentIndex}.");
+
+        var dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(element.GetRawText(), Json)
+            ?? throw new ArgumentException($"Invalid command object at index {currentIndex}.");
+        dict["itemId"] = JsonSerializer.SerializeToElement(resolvedGuid, Json);
+        return JsonSerializer.Serialize(dict, Json);
+    }
+
+    private static Guid? TryExtractItemId(object result)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(result, Json);
+        using var doc = JsonDocument.Parse(bytes);
+        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+            doc.RootElement.TryGetProperty("itemId", out var idProp) &&
+            idProp.ValueKind == JsonValueKind.String &&
+            Guid.TryParse(idProp.GetString(), out var guid))
+        {
+            return guid;
+        }
+        return null;
     }
 
     internal static InstructionContext? CaptureActiveContext(Application app)
@@ -395,16 +570,34 @@ internal static class BridgeServer
         if (view is null || TimelineField.GetValue(view) is not Timeline timeline)
             return null;
 
+        var perms = BridgePermissions.Current;
+        if (!perms.ReadTimeline) return null;
+        var permSummary = new
+        {
+            readTimeline = perms.ReadTimeline,
+            playback = perms.Playback,
+            editTimeline = perms.EditTimeline,
+            saveAs = perms.SaveAs,
+            editCharacters = perms.EditCharacters
+        };
+
         var selected = timeline.SelectedItems
             .Select(TimelineEditor.Describe)
             .ToArray();
+
+        var timelineItems = timeline.Items.Take(50).Select(TimelineEditor.Describe).ToArray();
+        var characters = TimelineEditor.GetCharacterNames();
 
         return new InstructionContext(
             timeline.Name,
             timeline.VideoInfo.FPS,
             timeline.CurrentFrame,
             timeline.Length,
-            selected);
+            selected,
+            permSummary,
+            timeline.Items.Count,
+            timelineItems,
+            characters);
     }
 
     private static bool HasVisibleEditor(Application app, object? editor) =>

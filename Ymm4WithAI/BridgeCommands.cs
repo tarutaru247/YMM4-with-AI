@@ -1,3 +1,4 @@
+using System.IO;
 namespace Ymm4WithAI;
 
 internal sealed record CommandInfo(
@@ -21,13 +22,16 @@ internal static class BridgeCommands
                 Notes: "Pass PendingOnly=$true to list only unclaimed pending instructions."),
             ["reply-instruction"] = new(null, "Send a progress update or completion reply back to the YMM4 'with AI チャット' panel.", ["InstructionId", "Text"], ["Status"],
                 Notes: "Status can be completed (default), in-progress, or failed."),
-            ["timeline"] = new(BridgePermission.ReadTimeline, "Read up to 50 items and hidden layer indices from the active timeline.", [], ["Offset"],
-                Notes: "Use the returned itemCount and your current Offset to request further pages."),
+            ["timeline"] = new(BridgePermission.ReadTimeline, "Read up to 50 items and hidden layer indices from the active timeline.", [], ["Offset", "IncludeDetails"],
+                Notes: "Use the returned itemCount and your current Offset to request further pages. Pass IncludeDetails=$true to include full properties and effects for each item."),
             ["characters"] = new(BridgePermission.ReadTimeline, "List registered YMM4 characters available as speakers.", []),
             ["scenes"] = new(BridgePermission.ReadTimeline, "List scenes (timelines) in the active project.", []),
             ["plugins"] = new(BridgePermission.ReadTimeline, "List available shape, transition, video-effect, and audio-effect plugins with editable parameter schemas.", [], ["Kind"],
                 Notes: "Kind can be all, shapes, transitions, video-effects, or audio-effects."),
             ["get-item"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of an item on the active timeline.", ["ItemId"]),
+            ["get-items"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of up to 50 items in a single call.", ["ItemIds"]),
+            ["batch"] = new(null, "Execute up to 50 commands sequentially in a single bridge call. Each sub-command is checked against its own permission.", ["Commands"],
+                Notes: "Commands is an array of request objects (e.g. @{ command='add-text'; frame=0; length=60; layer=2; text='Hi' }). Subsequent commands can set itemId to '$0', '$1', etc. to reference the itemId returned by an earlier step. Stops on first error and returns per-step results."),
             ["seek"] = new(BridgePermission.Playback, "Move the preview playhead to a timeline frame.", ["Frame"]),
             ["play"] = new(BridgePermission.Playback, "Play the preview from its current position.", []),
             ["pause"] = new(BridgePermission.Playback, "Pause preview playback.", []),
@@ -85,6 +89,9 @@ internal static class BridgeCommands
             ["ItemId"] = new { type = "uuid", description = "ID returned by this running bridge. Refresh item IDs after reopening or changing the timeline." },
             ["FilePath"] = new { type = "string", description = "Absolute path on a local drive." },
             ["Offset"] = new { type = "integer", minimum = 0, @default = 0, description = "Number of items to skip when reading the timeline." },
+            ["IncludeDetails"] = new { type = "boolean", @default = false, description = "When true, timeline returns full properties and effects for each item (like get-item)." },
+            ["ItemIds"] = new { type = "array", description = "Array of item UUIDs (up to 50) for get-items." },
+            ["Commands"] = new { type = "array", description = "Array of up to 50 command objects for batch execution. Use '$0', '$1', ... as itemId to reference earlier step outputs." },
             ["InstructionId"] = new { type = "uuid", description = "ID of an instruction received from wait-instruction or instructions." },
             ["TimeoutSeconds"] = new { type = "integer", minimum = 0, maximum = 300, @default = 30, description = "Maximum seconds for wait-instruction to wait before returning timedOut=true." },
             ["PendingOnly"] = new { type = "boolean", @default = false, description = "When true, instructions returns only unclaimed pending instructions." },
@@ -92,6 +99,26 @@ internal static class BridgeCommands
         };
 
     public static bool TryGet(string command, out CommandInfo? info) => Commands.TryGetValue(command, out info);
+
+    // Check every operation before accepting a batch, including those after a valid edit.
+    internal static void CheckCliRequest(System.Text.Json.JsonElement root, BridgePermissions permissions, bool nested = false)
+    {
+        if (root.ValueKind != System.Text.Json.JsonValueKind.Object ||
+            !root.TryGetProperty("command", out var field) || field.ValueKind != System.Text.Json.JsonValueKind.String ||
+            root.EnumerateObject().GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
+            throw new InvalidDataException("操作要求の形式が正しくありません。");
+        var command = field.GetString()!;
+        if (!TryGet(command, out var info) || info == null ||
+            command is "wait-instruction" or "instructions" or "reply-instruction")
+            throw new InvalidDataException($"内部チャットでは使用できない操作です。{command}");
+        if (!permissions.Allows(info.Permission))
+            throw new UnauthorizedAccessException($"「with AI 設定」で {command} の操作が許可されていません。");
+        if (command != "batch") return;
+        if (nested || !root.TryGetProperty("commands", out var list) ||
+            list.ValueKind != System.Text.Json.JsonValueKind.Array || list.GetArrayLength() is < 1 or > 50)
+            throw new InvalidDataException("batchには1～50件の単独操作を指定してください。");
+        foreach (var item in list.EnumerateArray()) CheckCliRequest(item, permissions, true);
+    }
 
     public static object Describe(BridgePermissions permissions) => new
     {
