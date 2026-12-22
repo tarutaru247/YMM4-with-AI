@@ -40,7 +40,18 @@ internal sealed record EditRequest(
     string? Status = null,
     bool? IncludeDetails = null,
     Guid[]? ItemIds = null,
-    JsonElement[]? Commands = null);
+    JsonElement[]? Commands = null,
+    int? StartFrame = null,
+    int? EndFrame = null,
+    int? MaxWidth = null,
+    int? MaxHeight = null,
+    int? Quality = null,
+    string? Format = null,
+    int? SampleRate = null,
+    int? Channels = null,
+    Guid? SnapshotId = null,
+    int? Fps = null,
+    bool? IncludeAudio = null);
 
 internal sealed class TimelineEditor(object editor, TimelineViewModel view, Timeline timeline)
 {
@@ -98,6 +109,23 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
             case "plugins": return DescribePlugins(request.Kind);
             case "get-item": return GetItem(request.ItemId);
             case "get-items": return GetItems(request.ItemIds);
+            case "capture-preview": return MediaExporter.CapturePreview(timeline, ProjectScenes, request);
+            case "export-audio":
+                var audioTarget = request.ItemId.HasValue ? FindItem(request.ItemId) : null;
+                return MediaExporter.ExportAudio(timeline, ProjectScenes, audioTarget, request);
+            case "export-video":
+                return MediaExporter.ExportVideo(timeline, ProjectScenes, request);
+            case "snapshot":
+                return ProjectSnapshots.Describe(ProjectSnapshots.Capture(editor, timeline, request.Text));
+            case "snapshots":
+                return new { snapshots = ProjectSnapshots.List().Select(ProjectSnapshots.Describe).ToArray() };
+            case "rollback":
+                var (restored, safety) = await ProjectSnapshots.RestoreAsync(editor, timeline, request.SnapshotId);
+                return new
+                {
+                    restored = ProjectSnapshots.Describe(restored),
+                    safetyBackup = safety is null ? null : ProjectSnapshots.Describe(safety)
+                };
             case "seek":
                 timeline.CurrentFrame = NonnegativeFrame(request.Frame);
                 view.ContainFrameInViewport(timeline.CurrentFrame);

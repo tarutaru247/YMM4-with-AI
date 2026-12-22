@@ -14,6 +14,7 @@ internal static class CliChat
     private static readonly string DirectoryPath = Path.Combine(AppContext.BaseDirectory, "user", "plugin", "Ymm4WithAI");
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
+    internal static Action<InstructionEntry>? BeforeTurn;
     private static readonly CancellationTokenSource Shutdown = new();
     private static readonly object Gate = new();
     private static Task tail = Task.CompletedTask;
@@ -534,6 +535,7 @@ internal static class CliChat
         }
         try
         {
+            BeforeTurn?.Invoke(entry);
             var mode = entry.Mode;
             Guid? currentSession;
             string model, effort;

@@ -29,6 +29,7 @@ public sealed class BridgePlugin : IToolPlugin
     static BridgePlugin()
     {
         CliChat.EnsureEditingRules();
+        CliChat.BeforeTurn = ProjectSnapshots.TryCaptureForInstruction;
         AppDomain.CurrentDomain.ProcessExit += (_, _) => CliChat.Stop();
     }
 
@@ -51,8 +52,92 @@ public sealed class BridgeView : UserControl
         var panel = new StackPanel { Margin = new Thickness(12) };
         panel.Children.Add(new TextBlock { Text = $"AI連携先のプロセスID: {Environment.ProcessId}" });
         var read = AddPermission(panel, "タイムラインの閲覧", current.ReadTimeline);
+        var readPreview = AddPermission(panel, "プレビュー画像の取得（AIへの送信）", current.ReadPreview);
+        var compressPreview = AddPermission(panel, "プレビュー画像を圧縮する（オフで原寸・PNG）", current.CompressPreview);
+        var readAudio = AddPermission(panel, "音声データの取得（AIへの送信）", current.ReadAudio);
+        var readVideo = AddPermission(panel, "動画区間の書き出し（AIへの送信・動画入力対応モデル向け）", current.ReadVideo);
+
+        var videoBox = new Border
+        {
+            BorderBrush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(0x40, 0x80, 0x80, 0x80)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8),
+            Margin = new Thickness(18, 4, 0, 4)
+        };
+        var videoStack = new StackPanel();
+        var videoPreset = new ComboBox
+        {
+            ItemsSource = new[] { "480p（854×480）", "720p（1280×720）", "1080p（1920×1080）", "原寸（0×0）", "カスタム" },
+            Margin = new Thickness(0, 2, 0, 4)
+        };
+        videoPreset.SelectedIndex = (current.VideoMaxWidth, current.VideoMaxHeight) switch
+        {
+            (854, 480) => 0,
+            (1280, 720) => 1,
+            (1920, 1080) => 2,
+            (0, 0) => 3,
+            _ => 4
+        };
+        var videoWidthBox = new TextBox { Text = current.VideoMaxWidth.ToString(), Width = 62, Margin = new Thickness(4, 0, 6, 0) };
+        var videoHeightBox = new TextBox { Text = current.VideoMaxHeight.ToString(), Width = 62, Margin = new Thickness(4, 0, 0, 0) };
+        bool syncingVideoPreset = false;
+        videoPreset.SelectionChanged += (_, _) =>
+        {
+            if (syncingVideoPreset) return;
+            syncingVideoPreset = true;
+            try
+            {
+                switch (videoPreset.SelectedIndex)
+                {
+                    case 0: videoWidthBox.Text = "854"; videoHeightBox.Text = "480"; break;
+                    case 1: videoWidthBox.Text = "1280"; videoHeightBox.Text = "720"; break;
+                    case 2: videoWidthBox.Text = "1920"; videoHeightBox.Text = "1080"; break;
+                    case 3: videoWidthBox.Text = "0"; videoHeightBox.Text = "0"; break;
+                }
+            }
+            finally { syncingVideoPreset = false; }
+        };
+        var sizeRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        sizeRow.Children.Add(new TextBlock { Text = "最大幅:", VerticalAlignment = VerticalAlignment.Center });
+        sizeRow.Children.Add(videoWidthBox);
+        sizeRow.Children.Add(new TextBlock { Text = "最大高:", VerticalAlignment = VerticalAlignment.Center });
+        sizeRow.Children.Add(videoHeightBox);
+
+        var videoFpsBox = new TextBox { Text = current.VideoFps.ToString(), Width = 48, Margin = new Thickness(4, 0, 10, 0) };
+        var videoMaxSecBox = new TextBox { Text = current.VideoMaxSeconds.ToString(), Width = 54, Margin = new Thickness(4, 0, 0, 0) };
+        var fpsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        fpsRow.Children.Add(new TextBlock { Text = "FPS（0=原FPS）:", VerticalAlignment = VerticalAlignment.Center });
+        fpsRow.Children.Add(videoFpsBox);
+        fpsRow.Children.Add(new TextBlock { Text = "最大秒数:", VerticalAlignment = VerticalAlignment.Center });
+        fpsRow.Children.Add(videoMaxSecBox);
+
+        var videoIncludeAudio = new CheckBox { Content = "動画に音声を含める", IsChecked = current.VideoIncludeAudio, Margin = new Thickness(0, 2, 0, 4) };
+        var writerValues = new[] { "auto", "nvenc", "mf", "ffmpeg" };
+        var videoWriterCombo = new ComboBox
+        {
+            ItemsSource = new[] { "自動（NVENC優先→標準MP4）", "NVENC優先", "MediaFoundation（Windows標準）", "FFmpeg" },
+            SelectedIndex = Math.Max(0, Array.IndexOf(writerValues, current.VideoWriterPreference))
+        };
+        videoStack.Children.Add(new TextBlock { Text = "解像度上限（0=原寸、アスペクト比維持）", FontSize = 11 });
+        videoStack.Children.Add(videoPreset);
+        videoStack.Children.Add(sizeRow);
+        videoStack.Children.Add(fpsRow);
+        videoStack.Children.Add(videoIncludeAudio);
+        videoStack.Children.Add(new TextBlock { Text = "動画出力プラグイン（失敗時は自動フォールバック）", FontSize = 11, Margin = new Thickness(0, 2, 0, 2) });
+        videoStack.Children.Add(videoWriterCombo);
+        videoBox.Child = videoStack;
+        videoBox.IsEnabled = current.ReadVideo;
+        readVideo.Checked += (_, _) =>
+        {
+            videoBox.IsEnabled = true;
+            NvencInstaller.MaybePromptInstall(Window.GetWindow(this));
+        };
+        readVideo.Unchecked += (_, _) => videoBox.IsEnabled = false;
+        panel.Children.Add(videoBox);
+
         var playback = AddPermission(panel, "プレビューの再生・移動", current.Playback);
-        var edit = AddPermission(panel, "タイムラインの編集（Undo/Redoを含む）", current.EditTimeline);
+        var edit = AddPermission(panel, "タイムラインの編集（Undo/Redo・一括復元を含む）", current.EditTimeline);
         var save = AddPermission(panel, "プロジェクトの別名保存", current.SaveAs);
         var editCharacters = AddPermission(panel, "キャラクター設定の複製・編集（複製先のみ）", current.EditCharacters);
         var mode = new ComboBox
@@ -182,9 +267,25 @@ public sealed class BridgeView : UserControl
                     if (selected != ChatMode.External) CliChat.Resolve(selected);
                     CliChat.Reset();
                 }
+                if (!int.TryParse(videoWidthBox.Text.Trim(), out int vMaxW) || (vMaxW != 0 && vMaxW is < 128 or > 3840))
+                    throw new ArgumentException("動画の最大幅は 0（原寸）または 128〜3840 で指定してください。");
+                if (!int.TryParse(videoHeightBox.Text.Trim(), out int vMaxH) || (vMaxH != 0 && vMaxH is < 128 or > 2160))
+                    throw new ArgumentException("動画の最大高は 0（原寸）または 128〜2160 で指定してください。");
+                if (!int.TryParse(videoFpsBox.Text.Trim(), out int vFps) || (vFps != 0 && vFps is < 1 or > 120))
+                    throw new ArgumentException("動画のFPSは 0（原FPS）または 1〜120 で指定してください。");
+                if (!int.TryParse(videoMaxSecBox.Text.Trim(), out int vMaxSec) || vMaxSec is < 1 or > 600)
+                    throw new ArgumentException("動画の最大秒数は 1〜600 で指定してください。");
+                var vWriter = videoWriterCombo.SelectedIndex >= 0 && videoWriterCombo.SelectedIndex < writerValues.Length
+                    ? writerValues[videoWriterCombo.SelectedIndex]
+                    : "auto";
                 new BridgePermissions(read.IsChecked == true, playback.IsChecked == true,
                     edit.IsChecked == true, save.IsChecked == true, editCharacters.IsChecked == true,
-                    selected, selectedModel, selectedEffort).Save();
+                    selected, selectedModel, selectedEffort,
+                    readPreview.IsChecked == true, readAudio.IsChecked == true,
+                    compressPreview.IsChecked == true,
+                    readVideo.IsChecked == true, vMaxW, vMaxH, vFps,
+                    videoIncludeAudio.IsChecked == true, vMaxSec, vWriter,
+                    BridgePermissions.Current.SuppressNvencPrompt).Save();
                 InstructionHub.SettingsChanged();
                 result.Text = "設定を保存しました。";
             }
@@ -342,7 +443,9 @@ internal static class BridgeServer
             }
             else
             {
-                int execSeconds = request.Command == "batch" ? 120 : 30;
+                int execSeconds = request.Command == "export-video" ? 300
+                    : request.Command is "batch" or "export-audio" or "rollback" ? 120
+                    : 30;
                 using var execTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(execSeconds));
                 var app = Application.Current
                     ?? throw new InvalidOperationException("YMM4 is starting.");
@@ -383,7 +486,7 @@ internal static class BridgeServer
                 processId = Environment.ProcessId,
                 version = typeof(YukkuriMovieMaker.App).Assembly.GetName().Version?.ToString(),
                 editorWindowVisible = HasVisibleEditor(app, ActiveMainViewModel?.Invoke(app, null)),
-                protocolVersion = 2,
+                protocolVersion = 3,
                 pendingInstructions = InstructionHub.PendingCount,
                 waitingClients = InstructionHub.WaitingClientCount
             };
@@ -448,7 +551,7 @@ internal static class BridgeServer
             var subRequest = JsonSerializer.Deserialize<EditRequest>(resolvedJson, Json)
                 ?? throw new ArgumentException($"Invalid command object at index {i}.");
 
-            if (subRequest.Command is "batch" or "wait-instruction" or "instructions" or "reply-instruction")
+            if (subRequest.Command is "batch" or "rollback" or "wait-instruction" or "instructions" or "reply-instruction")
                 throw new ArgumentException($"Command '{subRequest.Command}' is not allowed inside batch (index {i}).");
             if (string.IsNullOrEmpty(subRequest.Command) || !BridgeCommands.TryGet(subRequest.Command, out var subInfo) || subInfo is null)
                 throw new ArgumentException($"Unknown command '{subRequest.Command}' at index {i}.");
@@ -464,7 +567,7 @@ internal static class BridgeServer
                         processId = Environment.ProcessId,
                         version = typeof(YukkuriMovieMaker.App).Assembly.GetName().Version?.ToString(),
                         editorWindowVisible = HasVisibleEditor(app, editor),
-                        protocolVersion = 2,
+                        protocolVersion = 3,
                         pendingInstructions = InstructionHub.PendingCount,
                         waitingClients = InstructionHub.WaitingClientCount
                     },
@@ -548,6 +651,15 @@ internal static class BridgeServer
         var permSummary = new
         {
             readTimeline = perms.ReadTimeline,
+            readPreview = perms.ReadPreview,
+            compressPreview = perms.CompressPreview,
+            readAudio = perms.ReadAudio,
+            readVideo = perms.ReadVideo,
+            videoMaxWidth = perms.VideoMaxWidth,
+            videoMaxHeight = perms.VideoMaxHeight,
+            videoFps = perms.VideoFps,
+            videoIncludeAudio = perms.VideoIncludeAudio,
+            videoMaxSeconds = perms.VideoMaxSeconds,
             playback = perms.Playback,
             editTimeline = perms.EditTimeline,
             saveAs = perms.SaveAs,
@@ -571,6 +683,27 @@ internal static class BridgeServer
             timeline.Items.Count,
             timelineItems,
             characters);
+    }
+
+    internal static bool TryGetActiveEditor(
+        Application app,
+        out object editor,
+        out TimelineViewModel view,
+        out Timeline timeline)
+    {
+        editor = null!;
+        view = null!;
+        timeline = null!;
+        if (ActiveMainViewModel is null || ActiveTimelineViewModel is null || TimelineField is null)
+            return false;
+        var activeEditor = ActiveMainViewModel.Invoke(app, null);
+        var activeView = activeEditor is null ? null : ActiveTimelineViewModel.GetValue(activeEditor) as TimelineViewModel;
+        if (activeEditor is null || activeView is null || TimelineField.GetValue(activeView) is not Timeline activeTimeline)
+            return false;
+        editor = activeEditor;
+        view = activeView;
+        timeline = activeTimeline;
+        return true;
     }
 
     private static bool HasVisibleEditor(Application app, object? editor) =>
