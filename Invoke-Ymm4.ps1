@@ -16,6 +16,7 @@ param(
         'status', 'capabilities',
         'wait-instruction', 'instructions', 'reply-instruction',
         'timeline', 'characters', 'scenes', 'plugins', 'get-item', 'get-items', 'batch',
+        'capture-preview', 'export-audio', 'export-video', 'snapshot', 'snapshots', 'rollback',
         'seek', 'play', 'pause',
         'add-text', 'add-media', 'add-voice', 'add-item',
         'add-effect', 'set-effect', 'remove-effect',
@@ -91,6 +92,37 @@ param(
     [ValidateRange(0, 300)]
     [int]$TimeoutSeconds,
 
+    [ValidateRange(0, [int]::MaxValue)]
+    [int]$StartFrame,
+
+    [ValidateRange(1, [int]::MaxValue)]
+    [int]$EndFrame,
+
+    [ValidateRange(64, 3840)]
+    [int]$MaxWidth,
+
+    [ValidateRange(64, 2160)]
+    [int]$MaxHeight,
+
+    [ValidateRange(10, 100)]
+    [int]$Quality,
+
+    [ValidateSet('jpeg', 'png')]
+    [string]$Format,
+
+    [ValidateRange(8000, 48000)]
+    [int]$SampleRate,
+
+    [ValidateRange(1, 2)]
+    [int]$Channels,
+
+    [ValidateRange(1, 120)]
+    [int]$Fps,
+
+    [bool]$IncludeAudio,
+
+    [guid]$SnapshotId,
+
     [switch]$PendingOnly,
 
     [switch]$ContinueChat,
@@ -138,7 +170,7 @@ if ($Command -eq 'set-voice' -and -not $PSBoundParameters.ContainsKey('Text') -a
 }
 
 $request = @{ command = $Command; offset = $Offset }
-foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'ItemIds', 'Commands', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status') {
+foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'ItemIds', 'Commands', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status', 'StartFrame', 'EndFrame', 'MaxWidth', 'MaxHeight', 'Quality', 'Format', 'SampleRate', 'Channels', 'Fps', 'IncludeAudio', 'SnapshotId') {
     if ($PSBoundParameters.ContainsKey($name)) {
         $key = $name.Substring(0, 1).ToLowerInvariant() + $name.Substring(1)
         $request[$key] = $PSBoundParameters[$name]
@@ -222,7 +254,9 @@ $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $pipeName,
     [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
 $timeoutSecondsForPipe = if ($Command -eq 'wait-instruction') {
     ($PSBoundParameters.ContainsKey('TimeoutSeconds') ? $TimeoutSeconds : 30) + 10
-} elseif ($Command -eq 'batch') {
+} elseif ($Command -eq 'export-video') {
+    305
+} elseif ($Command -in 'batch', 'export-audio', 'rollback') {
     125
 } else {
     35

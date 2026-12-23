@@ -14,6 +14,7 @@ internal static class CliChat
     private static readonly string DirectoryPath = Path.Combine(AppContext.BaseDirectory, "user", "plugin", "Ymm4WithAI");
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
+    internal static Action<InstructionEntry>? BeforeTurn;
     private static readonly CancellationTokenSource Shutdown = new();
     private static readonly object Gate = new();
     private static Task tail = Task.CompletedTask;
@@ -534,6 +535,7 @@ internal static class CliChat
         }
         try
         {
+            BeforeTurn?.Invoke(entry);
             var mode = entry.Mode;
             Guid? currentSession;
             string model, effort;
@@ -691,10 +693,15 @@ internal static class CliChat
 
             if (TryParseAntigravityResult(line, out var id, out var answer, out var status))
             {
-                if (status != "SUCCESS" || string.IsNullOrWhiteSpace(answer) || !Guid.TryParse(id, out var guid))
+                if (status != "SUCCESS" || !Guid.TryParse(id, out var guid))
                 {
                     ClosePersistentProcess();
                     throw new InvalidDataException($"Antigravity から正常な最終応答を取得できませんでした（status: {status ?? "unknown"}）。");
+                }
+                if (string.IsNullOrWhiteSpace(answer))
+                {
+                    ClosePersistentProcess();
+                    throw new InvalidDataException("Antigravity が最終応答なしで終了しました（非対話モードでツール権限が拒否された可能性があります。CLIログを確認してください）。");
                 }
                 lock (Gate) session = guid;
                 return answer;

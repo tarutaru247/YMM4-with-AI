@@ -109,12 +109,36 @@ void CheckAccess(string json, bool expected)
     if (!expected) throw new Exception("Unexpected grant: " + json);
 }
 CheckAccess("""{"command":"timeline"}""", true);
+CheckAccess("""{"command":"snapshots"}""", true);
+CheckAccess("""{"command":"capture-preview"}""", true);
+CheckAccess("""{"command":"export-audio"}""", true);
 CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"get-item"}]}""", true);
-foreach (var forbidden in new[]{"add-text","delete","save-as","play","reply-instruction","instructions","wait-instruction","shell"})
+foreach (var forbidden in new[]{"add-text","delete","save-as","play","export-video","snapshot","rollback","reply-instruction","instructions","wait-instruction","shell"})
     CheckAccess(JsonSerializer.Serialize(new {command=forbidden}), false);
 CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"delete"}]}""", false);
 CheckAccess("""{"command":"timeline","Command":"delete"}""", false);
 CheckAccess("""{"command":"batch","commands":[{"command":"batch"}]}""", false);
+var allEdit = new BridgePermissions(true, true, true, true, false, ReadPreview: false, ReadAudio: false);
+void CheckCustomAccess(BridgePermissions perms, string json, bool expected)
+{
+    using var doc = JsonDocument.Parse(json);
+    try { BridgeCommands.CheckCliRequest(doc.RootElement, perms); }
+    catch (Exception ex) when (!expected && ex is UnauthorizedAccessException or InvalidDataException) { return; }
+    if (!expected) throw new Exception("Unexpected grant: " + json);
+}
+CheckCustomAccess(allEdit, """{"command":"capture-preview"}""", false);
+CheckCustomAccess(allEdit, """{"command":"export-audio"}""", false);
+CheckCustomAccess(allEdit, """{"command":"snapshot"}""", true);
+CheckCustomAccess(allEdit, """{"command":"rollback"}""", true);
+CheckCustomAccess(allEdit, """{"command":"batch","commands":[{"command":"rollback"}]}""", false);
+var videoOn = new BridgePermissions(true, false, false, false, false, ReadVideo: true);
+CheckCustomAccess(videoOn, """{"command":"export-video"}""", true);
+var legacyPerms = JsonSerializer.Deserialize<BridgePermissions>("""{"ReadTimeline":true,"Playback":true,"EditTimeline":true,"SaveAs":true}""")!;
+if (!legacyPerms.ReadPreview || !legacyPerms.ReadAudio || !legacyPerms.CompressPreview || legacyPerms.ReadVideo || legacyPerms.VideoMaxWidth != 854 || legacyPerms.VideoMaxHeight != 480 || legacyPerms.VideoFps != 5 || !legacyPerms.VideoIncludeAudio || legacyPerms.VideoMaxSeconds != 60 || legacyPerms.SuppressNvencPrompt)
+    throw new Exception("Legacy permissions.json defaults mismatch");
+int beforeTurnCount = 0;
+CliChat.BeforeTurn = _ => beforeTurnCount++;
+Console.WriteLine("v0.3 command permissions and legacy settings: PASS");
 foreach (var toolMode in new[] { ChatMode.Codex, ChatMode.Antigravity, ChatMode.Claude })
 {
     var options = CliChat.StartInfo(toolMode, "tool.exe", null).ArgumentList;
@@ -174,6 +198,8 @@ await Check(InstructionHub.Enqueue(text,context,ChatMode.Claude),"空",Instructi
 File.Move(rules,rules+"."+Guid.NewGuid());
 await Check(InstructionHub.Enqueue(text,context,ChatMode.Claude),"ありません",InstructionStatus.Failed);
 if (InstructionHub.Snapshot(externalOnly:true).Length!=0 || waiter.IsCompleted) throw new Exception("route");
+if (beforeTurnCount < 1) throw new Exception("BeforeTurn hook was not invoked");
+CliChat.BeforeTurn = null;
 var manual = InstructionHub.Enqueue("manual",null);
 if ((await waiter)?.Id!=manual.Id) throw new Exception("manual");
 InstructionHub.Reply(manual.Id,"ok","completed");

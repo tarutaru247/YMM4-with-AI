@@ -53,6 +53,7 @@ public sealed class InstructionView : UserControl
     private readonly Button newSessionButton;
     private readonly Button stopButton;
     private readonly Button disconnectButton;
+    private readonly Button rollbackLatestButton;
     private readonly ScrollViewer historyScroll;
     private readonly StackPanel historyPanel;
     private readonly StackPanel inputAreaPanel;
@@ -89,6 +90,19 @@ public sealed class InstructionView : UserControl
         clearButton.Click += (_, _) => InstructionHub.ClearFinished();
         DockPanel.SetDock(clearButton, Dock.Right);
         topBar.Children.Add(clearButton);
+
+        rollbackLatestButton = new Button
+        {
+            Content = "直前を戻す",
+            ToolTip = "直前のAIターン開始前の状態へプロジェクト全体を一括復元（復元前の状態も自動保存）",
+            Padding = new Thickness(8, 2, 8, 2),
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = false
+        };
+        rollbackLatestButton.Click += async (_, _) => await RollbackSnapshotAsync(null);
+        DockPanel.SetDock(rollbackLatestButton, Dock.Right);
+        topBar.Children.Add(rollbackLatestButton);
 
         var settingsButton = new Button
         {
@@ -320,12 +334,14 @@ public sealed class InstructionView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         InstructionHub.StateChanged += OnHubStateChanged;
+        ProjectSnapshots.StateChanged += OnHubStateChanged;
         RefreshView();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         InstructionHub.StateChanged -= OnHubStateChanged;
+        ProjectSnapshots.StateChanged -= OnHubStateChanged;
     }
 
     private void OnHubStateChanged()
@@ -706,6 +722,11 @@ public sealed class InstructionView : UserControl
 
         statusDot.Foreground = stateBrush;
         statusBadge.BorderBrush = stateBrush;
+        var latestSnapshot = ProjectSnapshots.GetLatest(excludeSafetyBackups: true) ?? ProjectSnapshots.GetLatest(excludeSafetyBackups: false);
+        rollbackLatestButton.IsEnabled = !busy && latestSnapshot is not null;
+        rollbackLatestButton.ToolTip = latestSnapshot is null
+            ? "復元できるスナップショットがまだありません。"
+            : $"「{latestSnapshot.Label}」（{latestSnapshot.CreatedAt.LocalDateTime:HH:mm:ss} / {latestSnapshot.ActiveTimelineItemCount}アイテム）へ一括復元します。";
         historyPanel.Children.Clear();
 
         if (entries.Length == 0)
@@ -724,7 +745,7 @@ public sealed class InstructionView : UserControl
         {
             foreach (var entry in entries)
             {
-                historyPanel.Children.Add(CreateEntryCard(entry));
+                historyPanel.Children.Add(CreateEntryCard(entry, !busy));
             }
         }
 
@@ -735,7 +756,57 @@ public sealed class InstructionView : UserControl
         lastEntryCount = entries.Length;
     }
 
-    private static UIElement CreateEntryCard(InstructionEntry entry)
+    private async Task RollbackSnapshotAsync(Guid? snapshotId)
+    {
+        if (CliChat.IsRunning || CliChat.IsStarting)
+        {
+            feedbackText.Text = "CLIの処理中は一括復元できません。先に「処理中止」を押してください。";
+            return;
+        }
+        var target = snapshotId.HasValue
+            ? ProjectSnapshots.List().FirstOrDefault(s => s.Id == snapshotId.Value)
+            : ProjectSnapshots.GetLatest(excludeSafetyBackups: true) ?? ProjectSnapshots.GetLatest(excludeSafetyBackups: false);
+        if (target is null)
+        {
+            feedbackText.Text = "復元できるスナップショットがありません。";
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"プロジェクト全体を以下の時点に戻します。\n\n" +
+            $"スナップショット: {target.Label}\n" +
+            $"保存時刻: {target.CreatedAt.LocalDateTime:yyyy/MM/dd HH:mm:ss}\n" +
+            $"シーン: {target.ActiveSceneName}（{target.ActiveTimelineItemCount}アイテム）\n\n" +
+            $"※ 復元前の現在の状態も自動でバックアップされます。\n" +
+            $"※ 元のプロジェクトファイル（.ymmp）は上書きされません。\n" +
+            $"※ 通常のUndo/Redo履歴はリセットされます。\n\n実行しますか？",
+            "一括戻る（スナップショット復元）",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        rollbackLatestButton.IsEnabled = false;
+        feedbackText.Text = "スナップショットからプロジェクトを復元しています…";
+        try
+        {
+            var app = Application.Current ?? throw new InvalidOperationException("YMM4が起動中ではありません。");
+            if (!BridgeServer.TryGetActiveEditor(app, out var editor, out _, out var timeline))
+                throw new InvalidOperationException("アクティブなYMM4タイムラインが見つかりません。");
+
+            var (restored, _) = await ProjectSnapshots.RestoreAsync(editor, timeline, target.Id, createSafetyBackup: true);
+            feedbackText.Text = $"一括復元しました: 「{restored.Label}」（復元前の状態もバックアップ済み）。";
+        }
+        catch (Exception error)
+        {
+            feedbackText.Text = $"一括復元に失敗しました: {error.Message}";
+        }
+        finally
+        {
+            RefreshView();
+        }
+    }
+
+    private UIElement CreateEntryCard(InstructionEntry entry, bool allowRollback)
     {
         var card = new Border
         {
@@ -748,7 +819,7 @@ public sealed class InstructionView : UserControl
 
         var stack = new StackPanel();
 
-        // Card header: time + status + cancel button
+        // Card header: time + status + cancel / rollback button
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         if (entry.Status == InstructionStatus.Pending)
         {
@@ -762,6 +833,22 @@ public sealed class InstructionView : UserControl
             cancel.Click += (_, _) => InstructionHub.Cancel(entryId);
             DockPanel.SetDock(cancel, Dock.Right);
             header.Children.Add(cancel);
+        }
+        else if (ProjectSnapshots.FindByInstruction(entry.Id) is { } snap)
+        {
+            var revert = new Button
+            {
+                Content = "このターンを戻す",
+                ToolTip = $"この指示の実行前（{snap.CreatedAt.LocalDateTime:HH:mm:ss} / {snap.ActiveTimelineItemCount}アイテム）へ一括復元",
+                Padding = new Thickness(6, 0, 6, 0),
+                Margin = new Thickness(4, 0, 0, 0),
+                FontSize = 11,
+                IsEnabled = allowRollback
+            };
+            var snapId = snap.Id;
+            revert.Click += async (_, _) => await RollbackSnapshotAsync(snapId);
+            DockPanel.SetDock(revert, Dock.Right);
+            header.Children.Add(revert);
         }
 
         var meta = new StackPanel { Orientation = Orientation.Horizontal };

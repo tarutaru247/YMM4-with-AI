@@ -54,5 +54,9 @@ $caps = (./Invoke-Ymm4.ps1 capabilities @ymmArgs | ConvertFrom-Json).result
 - `$caps.commands` の `allowed, required, optional, exactlyOneOf, notes` と `$caps.parameters` を参照。権限は毎回判定される。成功応答は `{ ok, result }`。例の `$itemId` は実際の対象ID、`@ymmArgs` は上記の接続引数。
 - 操作範囲は現在のプロジェクト。YMM4の環境設定や音声エンジンの共通設定は対象外。既存キャラクターは話者として利用できるが変更・削除不可。設定の編集は明示的な権限がある場合に同一セッションで複製した対象だけ。
 - 閲覧が無効でも許可済みの編集は可能だが、本文やパス等は取得できない。複数の取得には `timeline -IncludeDetails` や `get-items -ItemIds @(...)`、複数の連続操作には `batch -Commands @(...)`（最大50件、後続の `itemId` に `'$0'` 等で前ステップの作成IDを参照可、エラー時停止・一括ロールバックなし）が使える。`undo` / `redo` は人の編集を含む履歴に作用する。`save-as` は既存の親フォルダに新規の `.ymmp` を作成し、上書きしない。
+- **プレビュー確認**: `capture-preview`（`-Frame` 省略時は再生位置）で画像を一時保存し、`filePath` を返す。「with AI 設定」の圧縮設定に従い、既定（圧縮オン）では JPEG 品質75・最大960x960（アスペクト比維持）、圧縮オフでは原寸 PNG で保存される（引数で個別指定も可）。確認後は自身の画像読取ツールで `filePath` を読む。
+- **音声取得**: `export-audio` でタイムライン範囲（`-StartFrame`〜`-EndFrame` または `-Length`）または指定クリップ全体（`-ItemId`、トリム・再生速度・音量・エフェクト反映）を WAV（既定 16kHz モノラル 16bit PCM、1回最大600秒）に書き出し、`filePath` を返す。**この機能は利用中のAI自身が音声入力に対応している場合のみ使用できる**（非対応の場合はユーザーにその旨を伝える）。文字起こし等は返された `filePath` を読む。
+- **動画区間書き出し**: `export-video`（既定オフ、「with AI 設定」で有効化）で指定区間（`-StartFrame`〜`-EndFrame` または `-Length`）を MP4（音声付き可）に書き出し、`filePath` を返す。解像度・FPS・音声有無・最大秒数はユーザー設定の上限に従う（`NVEncVideoWriterPlugin` 導入時は優先利用し、失敗時は MediaFoundation / FFmpeg へ自動フォールバック）。**この機能は利用中のAI自身が動画入力に対応している場合のみ使用できる**。
+- **一括復元（スナップショット）**: 内部チャットでは各AIターン開始前に自動でスナップショットを保存する。外部AIやスクリプトからは編集前に `snapshot`（任意 `-Text`）で保存し、`snapshots` で一覧取得、`rollback`（任意 `-SnapshotId`、省略時は直近）でプロジェクト全体を一括復元できる（復元前の状態も自動退避、`batch` 内での実行は不可、復元後の `itemId` は再取得する）。元の `.ymmp` ファイルや最近使ったファイル一覧は変更しない。
 
 連携仕様は `Invoke-Ymm4.ps1`、`BridgeCommands.cs`、`TimelineEditor.cs`、`PluginObjectHelper.cs` に基づく。YMM4本体で可能な操作と、接続先が公開するコマンドを区別する。

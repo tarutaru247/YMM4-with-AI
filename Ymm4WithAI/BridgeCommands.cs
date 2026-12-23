@@ -30,6 +30,17 @@ internal static class BridgeCommands
                 Notes: "Kind can be all, shapes, transitions, video-effects, or audio-effects."),
             ["get-item"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of an item on the active timeline.", ["ItemId"]),
             ["get-items"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of up to 50 items in a single call.", ["ItemIds"]),
+            ["capture-preview"] = new(BridgePermission.ReadPreview, "Render a preview frame image from the active timeline and save it to a local file.", [], ["Frame", "MaxWidth", "MaxHeight", "Quality", "Format", "FilePath"],
+                Notes: "Omit Frame to capture the current playhead. When CompressPreview is enabled (default), saves JPEG (quality 75) scaled to fit within 960x960 preserving aspect ratio; when disabled, saves full-resolution PNG. Returns filePath and metadata so AI can inspect the image with its file reader."),
+            ["export-audio"] = new(BridgePermission.ReadAudio, "Export a timeline range or a specific clip as a PCM WAV file for transcription or audio inspection.", [], ["ItemId", "StartFrame", "EndFrame", "Length", "SampleRate", "Channels", "FilePath"],
+                Notes: "Specify ItemId to export that clip as placed on the timeline (respecting trim, playback rate, volume, and effects). Omit ItemId to export the timeline mix for StartFrame..EndFrame (or Length). Defaults to 16000Hz mono 16-bit PCM WAV (max 600s per call). Returns filePath and metadata."),
+            ["export-video"] = new(BridgePermission.ReadVideo, "Export a timeline range as an MP4 video (optionally with audio) for native video inspection.", [], ["StartFrame", "EndFrame", "Length", "MaxWidth", "MaxHeight", "Fps", "IncludeAudio", "FilePath"],
+                Notes: "Disabled by default (enable ReadVideo in with AI 設定). Uses user-configured resolution, FPS, audio, and duration caps. Prefers NVEncVideoWriterPlugin when installed and falls back automatically to built-in MediaFoundation/FFmpeg MP4 writers. Returns filePath and metadata."),
+            ["snapshot"] = new(BridgePermission.EditTimeline, "Save a full-project rollback snapshot before editing.", [], ["Text"],
+                Notes: "Stores a temporary .ymmp snapshot without modifying the active project file path or recent files list. Returns snapshot id and metadata."),
+            ["snapshots"] = new(BridgePermission.ReadTimeline, "List available project rollback snapshots.", []),
+            ["rollback"] = new(BridgePermission.EditTimeline, "Restore the entire project to a previously saved snapshot (undoes all changes since that snapshot).", [], ["SnapshotId"],
+                Notes: "Omit SnapshotId to restore the latest snapshot. Saves a safety snapshot of the current state before restoring. Not allowed inside batch. Item IDs change after rollback."),
             ["batch"] = new(null, "Execute up to 50 commands sequentially in a single bridge call. Each sub-command is checked against its own permission.", ["Commands"],
                 Notes: "Commands is an array of request objects (e.g. @{ command='add-text'; frame=0; length=60; layer=2; text='Hi' }). Subsequent commands can set itemId to '$0', '$1', etc. to reference the itemId returned by an earlier step. Stops on first error and returns per-step results."),
             ["seek"] = new(BridgePermission.Playback, "Move the preview playhead to a timeline frame.", ["Frame"]),
@@ -95,7 +106,18 @@ internal static class BridgeCommands
             ["InstructionId"] = new { type = "uuid", description = "ID of an instruction received from wait-instruction or instructions." },
             ["TimeoutSeconds"] = new { type = "integer", minimum = 0, maximum = 300, @default = 30, description = "Maximum seconds for wait-instruction to wait before returning timedOut=true." },
             ["PendingOnly"] = new { type = "boolean", @default = false, description = "When true, instructions returns only unclaimed pending instructions." },
-            ["Status"] = new { type = "string", description = "Reply status for reply-instruction: completed (default), in-progress, or failed." }
+            ["Status"] = new { type = "string", description = "Reply status for reply-instruction: completed (default), in-progress, or failed." },
+            ["StartFrame"] = new { type = "integer", minimum = 0, description = "Zero-based start frame for export-audio timeline range." },
+            ["EndFrame"] = new { type = "integer", minimum = 1, description = "Exclusive end frame for export-audio timeline range." },
+            ["MaxWidth"] = new { type = "integer", minimum = 64, maximum = 3840, @default = 960, description = "Maximum width in pixels for capture-preview (aspect ratio preserved)." },
+            ["MaxHeight"] = new { type = "integer", minimum = 64, maximum = 2160, @default = 960, description = "Maximum height in pixels for capture-preview (aspect ratio preserved)." },
+            ["Quality"] = new { type = "integer", minimum = 10, maximum = 100, @default = 75, description = "JPEG compression quality (10-100) for capture-preview." },
+            ["Format"] = new { type = "string", @default = "jpeg", description = "Output image format for capture-preview: jpeg (default) or png." },
+            ["SampleRate"] = new { type = "integer", minimum = 8000, maximum = 48000, @default = 16000, description = "Output WAV sample rate in Hz for export-audio." },
+            ["Channels"] = new { type = "integer", minimum = 1, maximum = 2, @default = 1, description = "Output WAV channels (1=mono, 2=stereo) for export-audio." },
+            ["Fps"] = new { type = "integer", minimum = 1, maximum = 120, description = "Target FPS for export-video (clamped to the user-configured VideoFps cap)." },
+            ["IncludeAudio"] = new { type = "boolean", @default = true, description = "Include timeline audio in export-video (only when enabled in settings)." },
+            ["SnapshotId"] = new { type = "uuid", description = "Snapshot ID returned by snapshot or snapshots for rollback." }
         };
 
     public static bool TryGet(string command, out CommandInfo? info) => Commands.TryGetValue(command, out info);
@@ -113,6 +135,8 @@ internal static class BridgeCommands
             throw new InvalidDataException($"内部チャットでは使用できない操作です。{command}");
         if (!permissions.Allows(info.Permission))
             throw new UnauthorizedAccessException($"「with AI 設定」で {command} の操作が許可されていません。");
+        if (nested && command == "rollback")
+            throw new InvalidDataException("rollbackはbatch内で実行できません。");
         if (command != "batch") return;
         if (nested || !root.TryGetProperty("commands", out var list) ||
             list.ValueKind != System.Text.Json.JsonValueKind.Array || list.GetArrayLength() is < 1 or > 50)
@@ -122,7 +146,7 @@ internal static class BridgeCommands
 
     public static object Describe(BridgePermissions permissions) => new
     {
-        schemaVersion = 3,
+        schemaVersion = 5,
         processId = Environment.ProcessId,
         commonRequired = Array.Empty<string>(),
         commonOptional = new[] { "Ymm4Directory", "ProcessId" },
