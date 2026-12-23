@@ -693,10 +693,15 @@ internal static class CliChat
 
             if (TryParseAntigravityResult(line, out var id, out var answer, out var status))
             {
-                if (status != "SUCCESS" || string.IsNullOrWhiteSpace(answer) || !Guid.TryParse(id, out var guid))
+                if (status != "SUCCESS" || !Guid.TryParse(id, out var guid))
                 {
                     ClosePersistentProcess();
                     throw new InvalidDataException($"Antigravity から正常な最終応答を取得できませんでした（status: {status ?? "unknown"}）。");
+                }
+                if (string.IsNullOrWhiteSpace(answer))
+                {
+                    ClosePersistentProcess();
+                    throw new InvalidDataException("Antigravity が最終応答なしで終了しました（非対話モードでツール権限が拒否された可能性があります。CLIログを確認してください）。");
                 }
                 lock (Gate) session = guid;
                 return answer;

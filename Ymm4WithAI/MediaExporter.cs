@@ -28,8 +28,10 @@ internal static class MediaExporter
     private const double MaxAudioExportSeconds = 600.0;
     private const int MaxTempMediaFiles = 100;
 
+    // Store auto-exported media inside the plugin workspace so internal CLIs (agy/Codex/Claude)
+    // can read generated images, audio, and video without hitting out-of-workspace permission denials.
     private static readonly string TempMediaDir = Path.Combine(
-        Path.GetTempPath(), "Ymm4WithAI", "media");
+        AppContext.BaseDirectory, "user", "plugin", "Ymm4WithAI", "temp-media");
 
     public static object CapturePreview(Timeline timeline, Scenes projectScenes, EditRequest request)
     {
