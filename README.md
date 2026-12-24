@@ -139,7 +139,7 @@ AIアプリのコマンド実行権限と「ツール → with AI 設定」の�
 ### 公開済みの版をご利用の方へ
 
 - v0.1.0-beta ライセンス改定版と v0.2.0-beta の利用条件は[v0.2の規約全文](https://github.com/tarutaru247/YMM4-with-AI/blob/v0.2.0-beta/LICENSE)をご確認ください。
-- 2026年12月20日 23:59（JST）までに取得済みの旧ライセンス版 v0.1.0-beta は引き続き[旧ライセンス](LICENSE-v0.1.txt)で利用できます。
+- 2026年12月20日 23:59（JST）までに取得済みの旧ライセンス版 v0.1.0-beta は引き続き[旧ライセンス](https://github.com/tarutaru247/YMM4-with-AI/blob/v0.2.0-beta/LICENSE-v0.1.txt)で利用できます。
 - 改変・再配布時には著作権表示と該当するライセンス全文を継承してください。Copyright (c) 2026 tarutaru247
 - [クリエイターライセンスの初回購入・更新のご案内](https://tarutaru247.net/ymm4-with-ai/#purchase)
 - ライセンス関連の質問、相談などは contact@tarutaru247.net へお願いします。
