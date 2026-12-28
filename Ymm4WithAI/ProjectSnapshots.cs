@@ -6,6 +6,8 @@ using YukkuriMovieMaker.Commons;
 using YukkuriMovieMaker.Json;
 using YukkuriMovieMaker.Plugin;
 using YukkuriMovieMaker.Project;
+using YukkuriMovieMaker.Project.Items;
+using YukkuriMovieMaker.Settings;
 
 namespace Ymm4WithAI;
 
@@ -198,6 +200,21 @@ internal static class ProjectSnapshots
 
         var project = await Task.Run(() => Json.Load<Project>(target.SnapshotFilePath))
             ?? throw new InvalidDataException("Failed to deserialize snapshot project file.");
+
+        // Json.Load restores CharacterName only. YMM4 binds characters before
+        // OpenProjectAsync creates voice files. Never import missing settings.
+        var names = TimelineEditor.GetCharacterNames().ToHashSet(StringComparer.Ordinal);
+        foreach (var character in project.Characters)
+        {
+            if (character is not null && !names.Contains(character.Name))
+                throw new InvalidDataException($"キャラクター「{character.Name}」が見つからないため復元を中止しました。");
+        }
+        project.Migrate(CharacterLoadMode.OverWriteAsAppSettings);
+        foreach (var voice in project.Timelines.SelectMany(t => t.Items).OfType<VoiceItem>())
+        {
+            if (voice.Character is null)
+                throw new InvalidDataException($"話者「{voice.CharacterName}」を復元できないため復元を中止しました。");
+        }
 
         ProjectSnapshot? safety = null;
         if (createSafetyBackup)

@@ -1,6 +1,6 @@
-# YMM4 with AI (v0.3.0-beta)
+# YMM4 with AI (v0.3.1-beta)
 
-[v0.3.0-beta をダウンロード](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.3.0-beta)
+[v0.3.1-beta をダウンロード](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.3.1-beta)
 
 > **導入・更新前に[ライセンス変更のお知らせ](ライセンス変更のお知らせ.md)と[LICENSE](LICENSE)全文をご確認ください。** 利用条件の分かりやすい案内は [Webサイト](https://tarutaru247.net/ymm4-with-ai/terms) にも掲載しています。
 
@@ -36,7 +36,7 @@ Codex / Antigravity / Claude Code などのAIエージェントと接続して�
 ## 導入
 
 ### 方法 1：`.ymme` で導入（おすすめ）
-1. [GitHub Releases](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.3.0-beta) から `YMM4-with-AI-0.3.0-beta.ymme` をダウンロードします。
+1. [GitHub Releases](https://github.com/tarutaru247/YMM4-with-AI/releases/tag/v0.3.1-beta) から `YMM4-with-AI-0.3.1-beta.ymme` をダウンロードします。
 2. `.ymme` ファイルをダブルクリック、または YMM4 にドラッグ＆ドロップして導入します。
    - `YMM4\user\plugin\Ymm4WithAI\` にプラグイン本体、操作スクリプト、AI 向けドキュメント一式がまとめて配置されます。
 3. YMM4 を起動し、「ツール → with AI 設定」が表示されることを確認してください。
