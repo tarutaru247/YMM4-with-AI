@@ -51,9 +51,10 @@ internal sealed record EditRequest(
     int? Channels = null,
     Guid? SnapshotId = null,
     int? Fps = null,
-    bool? IncludeAudio = null);
+    bool? IncludeAudio = null,
+    string? PropertyName = null);
 
-internal sealed class TimelineEditor(object editor, TimelineViewModel view, Timeline timeline)
+internal sealed partial class TimelineEditor(object editor, TimelineViewModel view, Timeline timeline)
 {
     private static readonly Type MainViewModel = typeof(YukkuriMovieMaker.App).Assembly
         .GetType("YukkuriMovieMaker.ViewModels.MainViewModel", throwOnError: true)!;
@@ -107,6 +108,8 @@ internal sealed class TimelineEditor(object editor, TimelineViewModel view, Time
             case "characters": return ListCharacters();
             case "scenes": return ListScenes();
             case "plugins": return DescribePlugins(request.Kind);
+            case "get-animation":
+            case "set-animation": return await AnimationAsync(request);
             case "get-item": return GetItem(request.ItemId);
             case "get-items": return GetItems(request.ItemIds);
             case "capture-preview": return MediaExporter.CapturePreview(timeline, ProjectScenes, request);

@@ -15,7 +15,7 @@ param(
     [ValidateSet(
         'status', 'capabilities',
         'wait-instruction', 'instructions', 'reply-instruction',
-        'timeline', 'characters', 'scenes', 'plugins', 'get-item', 'get-items', 'batch',
+        'timeline', 'characters', 'scenes', 'plugins', 'get-item', 'get-items', 'get-animation', 'set-animation', 'batch',
         'capture-preview', 'export-audio', 'export-video', 'snapshot', 'snapshots', 'rollback',
         'seek', 'play', 'pause',
         'add-text', 'add-media', 'add-voice', 'add-item',
@@ -58,6 +58,8 @@ param(
     [string]$TransitionType,
 
     [string]$SceneName,
+
+    [string]$PropertyName,
 
     [string]$EffectName,
 
@@ -135,6 +137,8 @@ $ErrorActionPreference = 'Stop'
 $required = switch ($Command) {
     'reply-instruction' { 'InstructionId', 'Text' }
     'get-item' { 'ItemId' }
+    'get-animation' { 'ItemId' }
+    'set-animation' { 'ItemId', 'PropertyName', 'Properties' }
     'get-items' { 'ItemIds' }
     'batch' { 'Commands' }
     'seek' { 'Frame' }
@@ -170,7 +174,7 @@ if ($Command -eq 'set-voice' -and -not $PSBoundParameters.ContainsKey('Text') -a
 }
 
 $request = @{ command = $Command; offset = $Offset }
-foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'ItemIds', 'Commands', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status', 'StartFrame', 'EndFrame', 'MaxWidth', 'MaxHeight', 'Quality', 'Format', 'SampleRate', 'Channels', 'Fps', 'IncludeAudio', 'SnapshotId') {
+foreach ($name in 'Frame', 'Length', 'Layer', 'Text', 'Kind', 'ShapeType', 'TransitionType', 'SceneName', 'EffectName', 'EffectTarget', 'EffectIndex', 'PropertyName', 'CharacterName', 'NewName', 'Hatsuon', 'Properties', 'ItemId', 'ItemIds', 'Commands', 'FilePath', 'InstructionId', 'TimeoutSeconds', 'Status', 'StartFrame', 'EndFrame', 'MaxWidth', 'MaxHeight', 'Quality', 'Format', 'SampleRate', 'Channels', 'Fps', 'IncludeAudio', 'SnapshotId') {
     if ($PSBoundParameters.ContainsKey($name)) {
         $key = $name.Substring(0, 1).ToLowerInvariant() + $name.Substring(1)
         $request[$key] = $PSBoundParameters[$name]

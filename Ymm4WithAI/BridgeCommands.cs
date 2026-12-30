@@ -28,6 +28,9 @@ internal static class BridgeCommands
             ["scenes"] = new(BridgePermission.ReadTimeline, "List scenes (timelines) in the active project.", []),
             ["plugins"] = new(BridgePermission.ReadTimeline, "List available shape, transition, video-effect, and audio-effect plugins with editable parameter schemas.", [], ["Kind"],
                 Notes: "Kind can be all, shapes, transitions, video-effects, or audio-effects."),
+            ["get-animation"] = new(BridgePermission.ReadTimeline, "List animated properties or read one animation including shared local frame positions.", ["ItemId"], ["PropertyName", "EffectIndex", "EffectTarget"]),
+            ["set-animation"] = new(BridgePermission.EditTimeline, "Patch one native animation. Frame positions are shared across the item.", ["ItemId", "PropertyName", "Properties"], ["EffectIndex", "EffectTarget"],
+                Notes: "Properties: Type (YMM4 enum name), From, To, Points [{Frame,Value}] to insert/update. Alternatively RemoveFrame (integer) or MoveFrame {Frame,NewFrame} affects all tracks. Frames are relative to the item, strictly between 0 and Length. 反復移動: Span in seconds (>0). Linear_Bezier / Interpolation_Bezier: BezierPoints [{Point:[x,y],ControlPoint1:[dx,dy],ControlPoint2:[dx,dy]}] or BezierPoint {Index,...} for one anchor. Handles are relative. IsQuadratic is optional."),
             ["get-item"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of an item on the active timeline.", ["ItemId"]),
             ["get-items"] = new(BridgePermission.ReadTimeline, "Read detailed properties and attached effects of up to 50 items in a single call.", ["ItemIds"]),
             ["capture-preview"] = new(BridgePermission.ReadPreview, "Render a preview frame image from the active timeline and save it to a local file.", [], ["Frame", "MaxWidth", "MaxHeight", "Quality", "Format", "FilePath"],
@@ -91,6 +94,7 @@ internal static class BridgeCommands
             ["TransitionType"] = new { type = "string", description = "Transition plugin name or typeName from plugins -Kind transitions." },
             ["SceneName"] = new { type = "string", description = "Scene name or GUID from scenes for add-item -Kind scene." },
             ["EffectName"] = new { type = "string", description = "Video or audio effect name or typeName from plugins." },
+            ["PropertyName"] = new { type = "string", description = "Native animation name from get-animation, e.g. X, Zoom or JimakuX." },
             ["EffectTarget"] = new { type = "string", description = "Optional effect list target: video, audio, jimaku, before, after, or face." },
             ["EffectIndex"] = new { type = "integer", minimum = 0, description = "Zero-based index in the target effect list." },
             ["CharacterName"] = new { type = "string", description = "Exact name of a YMM4 character (from characters)." },
@@ -146,7 +150,7 @@ internal static class BridgeCommands
 
     public static object Describe(BridgePermissions permissions) => new
     {
-        schemaVersion = 5,
+        schemaVersion = 7,
         processId = Environment.ProcessId,
         commonRequired = Array.Empty<string>(),
         commonOptional = new[] { "Ymm4Directory", "ProcessId" },
