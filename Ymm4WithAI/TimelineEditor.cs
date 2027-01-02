@@ -383,24 +383,39 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
         var item = timeline.Items.FirstOrDefault(i => !previous.Contains(i))
             ?? throw new InvalidOperationException($"YMM4 did not add the requested {kind} item.");
 
+        bool modified = false;
         if (request.Length is int targetLength && targetLength != item.Length)
+        {
             item.Length = targetLength;
+            modified = true;
+        }
 
         if (!string.IsNullOrWhiteSpace(request.ShapeType))
+        {
             SetShapeType(item, request.ShapeType);
+            modified = true;
+        }
         if (!string.IsNullOrWhiteSpace(request.TransitionType))
+        {
             SetTransitionType(item, request.TransitionType);
+            modified = true;
+        }
         if (!string.IsNullOrWhiteSpace(request.SceneName))
         {
             if (item is not SceneItem sceneItem)
                 throw new ArgumentException("SceneName is only valid for Kind 'scene'.");
             sceneItem.SceneId = ResolveSceneId(request.SceneName);
+            modified = true;
         }
 
         if (request.Properties is { Count: > 0 })
+        {
             ApplyItemProperties(item, request.Properties);
+            modified = true;
+        }
 
-        History.Record();
+        if (modified)
+            History.Record();
         return DescribeDetailed(item);
     }
 
@@ -634,12 +649,37 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
 
     private Guid ResolveSceneId(string sceneNameOrId)
     {
+        Guid resolved;
         if (Guid.TryParse(sceneNameOrId, out var id) && ProjectScenes.Timelines.Any(s => s.ID == id))
-            return id;
-        var match = ProjectScenes.Timelines.FirstOrDefault(s => string.Equals(s.Name, sceneNameOrId, StringComparison.OrdinalIgnoreCase));
-        if (match is not null)
-            return match.ID;
-        throw new ArgumentException($"Scene '{sceneNameOrId}' was not found. Call scenes to list available scenes.");
+            resolved = id;
+        else if (ProjectScenes.Timelines.FirstOrDefault(s => string.Equals(s.Name, sceneNameOrId, StringComparison.OrdinalIgnoreCase)) is { } match)
+            resolved = match.ID;
+        else
+            throw new ArgumentException($"Scene '{sceneNameOrId}' was not found. Call scenes to list available scenes.");
+
+        if (resolved == timeline.ID || WouldCreateSceneCycle(resolved))
+            throw new ArgumentException("Cannot reference the active scene or create a circular scene reference.");
+        return resolved;
+    }
+
+    private bool WouldCreateSceneCycle(Guid targetSceneId)
+    {
+        var byId = ProjectScenes.Timelines.ToDictionary(s => s.ID);
+        var visited = new HashSet<Guid>();
+        var stack = new Stack<Guid>();
+        stack.Push(targetSceneId);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current == timeline.ID) return true;
+            if (!visited.Add(current) || !byId.TryGetValue(current, out var scene)) continue;
+            foreach (var child in scene.Items.OfType<SceneItem>())
+            {
+                if (child.SceneId == timeline.ID) return true;
+                stack.Push(child.SceneId);
+            }
+        }
+        return false;
     }
 
     private async Task<object> SetVoiceAsync(EditRequest request)
@@ -834,10 +874,13 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
             else if (key == "transitiontype") SetTransitionType(item, ReadString(rawKey, value));
         }
 
+        bool syncVoiceLength = false;
         foreach (var (rawKey, value) in properties)
         {
             string key = rawKey.Trim().ToLowerInvariant();
             if (key is "shapetype" or "transitiontype") continue;
+            if (item is VoiceItem && key is "playbackrate" or "additionaltime")
+                syncVoiceLength = true;
             if (TryApplyCommonProperty(item, key, value)) continue;
             if (item is VisualItem visual && TryApplyVisualProperty(visual, key, value)) continue;
             if (item is TextItem text && TryApplyTextProperty(text, key, value)) continue;
@@ -854,6 +897,8 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
             if (item is TachieFaceItem face && face.TachieFaceParameter is not null && TryApplyObjectProperty(face.TachieFaceParameter, rawKey, value)) continue;
             throw new ArgumentException($"Property '{rawKey}' is not supported on {item.GetType().Name}.");
         }
+        if (syncVoiceLength && item is VoiceItem voiceToSync)
+            SyncVoiceLength(voiceToSync);
     }
 
     private static bool TryApplyEffectItemProperty(EffectItem item, string rawKey, string key, JsonElement value)

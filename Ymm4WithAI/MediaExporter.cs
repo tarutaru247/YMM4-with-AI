@@ -40,8 +40,9 @@ internal static class MediaExporter
             throw new ArgumentException("Frame must be nonnegative.");
 
         bool defaultCompress = BridgePermissions.Current.CompressPreview;
-        int? maxWidth = request.MaxWidth ?? (defaultCompress ? DefaultMaxDimension : null);
-        int? maxHeight = request.MaxHeight ?? (defaultCompress ? DefaultMaxDimension : null);
+        bool hasExplicitSize = request.MaxWidth.HasValue || request.MaxHeight.HasValue;
+        int? maxWidth = request.MaxWidth ?? (!hasExplicitSize && defaultCompress ? DefaultMaxDimension : null);
+        int? maxHeight = request.MaxHeight ?? (!hasExplicitSize && defaultCompress ? DefaultMaxDimension : null);
         if (maxWidth is < 64 or > 3840)
             throw new ArgumentException("MaxWidth must be between 64 and 3840.");
         if (maxHeight is < 64 or > 2160)
@@ -171,9 +172,18 @@ internal static class MediaExporter
             if (request.EndFrame.HasValue)
                 endFrame = request.EndFrame.Value;
             else if (request.Length.HasValue)
-                endFrame = checked(startFrame + request.Length.Value);
+            {
+                long endLong = (long)startFrame + request.Length.Value;
+                if (endLong > int.MaxValue)
+                    throw new ArgumentException("StartFrame + Length exceeds timeline frame limits.");
+                endFrame = (int)endLong;
+            }
             else
+            {
+                if (!request.StartFrame.HasValue && timeline.Items.Count == 0)
+                    throw new ArgumentException("The active timeline has no items. Specify StartFrame and Length or EndFrame explicitly.");
                 endFrame = timeline.Length;
+            }
 
             if (endFrame <= startFrame)
                 throw new ArgumentException("The requested audio range is empty (EndFrame must exceed StartFrame).");
@@ -291,9 +301,18 @@ internal static class MediaExporter
         if (request.EndFrame.HasValue)
             endFrame = request.EndFrame.Value;
         else if (request.Length.HasValue)
-            endFrame = checked(startFrame + request.Length.Value);
+        {
+            long endLong = (long)startFrame + request.Length.Value;
+            if (endLong > int.MaxValue)
+                throw new ArgumentException("StartFrame + Length exceeds timeline frame limits.");
+            endFrame = (int)endLong;
+        }
         else
+        {
+            if (!request.StartFrame.HasValue && timeline.Items.Count == 0)
+                throw new ArgumentException("The active timeline has no items. Specify StartFrame and Length or EndFrame explicitly.");
             endFrame = timeline.Length;
+        }
 
         if (endFrame <= startFrame)
             throw new ArgumentException("The requested video range is empty (EndFrame must exceed StartFrame).");

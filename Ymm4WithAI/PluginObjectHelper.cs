@@ -277,6 +277,10 @@ internal static class PluginObjectHelper
     {
         if (!prop.CanRead || prop.GetIndexParameters().Length > 0) return false;
         if (IgnoredPropertyNames.Contains(prop.Name)) return false;
+        if (prop.IsDefined(typeof(ObsoleteAttribute)) ||
+            prop.IsDefined(typeof(Newtonsoft.Json.JsonIgnoreAttribute)) ||
+            prop.IsDefined(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute)))
+            return false;
         var t = prop.PropertyType;
         if (t == typeof(Animation) || t == typeof(YmmBrush)) return true;
         if (!prop.CanWrite) return false;

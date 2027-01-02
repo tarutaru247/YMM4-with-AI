@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
 using YukkuriMovieMaker.Commons;
+using YukkuriMovieMaker.Controls;
 using YukkuriMovieMaker.Project.Items;
 using static Ymm4WithAI.PluginObjectHelper;
 
@@ -10,17 +11,32 @@ namespace Ymm4WithAI;
 
 internal sealed partial class TimelineEditor
 {
-    private static Dictionary<string, Animation> AnimationTracks(IItem item, EditRequest request)
+    private static bool IsAnimatableProperty(PropertyInfo p)
     {
-        var tracks = new Dictionary<string, Animation>(StringComparer.OrdinalIgnoreCase);
+        if (p.PropertyType != typeof(Animation) || p.GetIndexParameters().Length != 0 ||
+            p.GetMethod?.IsPublic != true)
+            return false;
+        if (p.IsDefined(typeof(ObsoleteAttribute)) ||
+            p.IsDefined(typeof(Newtonsoft.Json.JsonIgnoreAttribute)) ||
+            p.IsDefined(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute)))
+            return false;
+        if (p.Name == "PlaybackRate2" && !p.IsDefined(typeof(AnimationSliderAttribute)))
+            return false;
+        return true;
+    }
+
+    private static Dictionary<string, (string Name, Animation Track)> AnimationTracks(IItem item, EditRequest request)
+    {
+        var tracks = new Dictionary<string, (string Name, Animation Track)>(StringComparer.OrdinalIgnoreCase);
         void Collect(object? source, string prefix = "")
         {
             if (source is null) return;
             foreach (var p in source.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
-                if (p.PropertyType == typeof(Animation) && p.GetIndexParameters().Length == 0 &&
-                    p.GetMethod?.IsPublic == true && !p.IsDefined(typeof(ObsoleteAttribute)) &&
-                    p.GetValue(source) is Animation a)
-                    tracks.TryAdd(prefix + p.Name, a);
+                if (IsAnimatableProperty(p) && p.GetValue(source) is Animation a)
+                {
+                    string name = prefix + p.Name;
+                    tracks.TryAdd(name, (name, a));
+                }
         }
 
         if (request.EffectIndex is int index)
@@ -41,6 +57,7 @@ internal sealed partial class TimelineEditor
                 TransitionItem t => t.TransitionParameter,
                 TachieItem t => t.TachieItemParameter,
                 TachieFaceItem f => f.TachieFaceParameter,
+                VoiceItem v => v.TachieFaceParameter,
                 _ => null
             }, "Parameter.");
         }
@@ -50,10 +67,32 @@ internal sealed partial class TimelineEditor
     private static bool UsesPoints(AnimationType type) => type is not
         (AnimationType.なし or AnimationType.移動量指定 or AnimationType.反復移動 or AnimationType.ランダム移動);
 
+    private static bool UsesSpan(AnimationType type) =>
+        type is AnimationType.反復移動 or AnimationType.ランダム移動;
+
     private static bool UsesBezier(AnimationType type) =>
         type is AnimationType.Linear_Bezier or AnimationType.Interpolation_Bezier;
 
     private static float[] Coordinates(Vector2 v) => [v.X, v.Y];
+
+    private static Dictionary<string, JsonElement> ToCaseInsensitiveMap(IEnumerable<KeyValuePair<string, JsonElement>> entries)
+    {
+        var map = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in entries)
+            if (!map.TryAdd(key, value))
+                throw new ArgumentException($"Duplicate key: {key}");
+        return map;
+    }
+
+    private static Dictionary<string, JsonElement> ReadObjectMap(JsonElement element, string message)
+    {
+        if (element.ValueKind != JsonValueKind.Object) throw new ArgumentException(message);
+        var map = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in element.EnumerateObject())
+            if (!map.TryAdd(prop.Name, prop.Value))
+                throw new ArgumentException($"Duplicate key: {prop.Name}");
+        return map;
+    }
 
     private static Vector2 ReadVector(string key, JsonElement field)
     {
@@ -79,8 +118,7 @@ internal sealed partial class TimelineEditor
         IEnumerable<JsonElement> entries = replace ? list.EnumerateArray() : [single];
         foreach (var entry in entries)
         {
-            if (entry.ValueKind != JsonValueKind.Object) throw new ArgumentException("Expected a Bezier point object.");
-            var fields = entry.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.OrdinalIgnoreCase);
+            var fields = ReadObjectMap(entry, "Expected a Bezier point object.");
             int index = points.Count;
             if (edit)
             {
@@ -119,14 +157,15 @@ internal sealed partial class TimelineEditor
         var tracks = AnimationTracks(item, request);
         if (request.PropertyName is null && request.Command == "get-animation")
             return new { request.ItemId, item.Length, properties = tracks.Keys, types = Enum.GetNames<AnimationType>() };
-        if (!tracks.TryGetValue(request.PropertyName ?? "", out var a))
+        if (!tracks.TryGetValue(request.PropertyName ?? "", out var found))
             throw new ArgumentException("Unknown PropertyName. List tracks with get-animation.");
+        var (propertyName, a) = found;
         if (request.Command == "set-animation")
         {
             if (item.IsLocked) throw new InvalidOperationException("The item is locked.");
             if (request.Properties is not { Count: > 0 } patch)
                 throw new ArgumentException("Supply animation Properties.");
-            await PatchAnimationAsync(a, item.Length, new(patch, StringComparer.OrdinalIgnoreCase));
+            await PatchAnimationAsync(a, item.Length, ToCaseInsensitiveMap(patch));
             History.Record();
         }
 
@@ -135,10 +174,11 @@ internal sealed partial class TimelineEditor
         bool usesPoints = UsesPoints(a.AnimationType);
         return new
         {
-            request.ItemId, request.PropertyName, request.EffectIndex, request.EffectTarget, item.Length,
+            request.ItemId, propertyName, request.EffectIndex, request.EffectTarget, item.Length,
+            minValue = a.MinValue, maxValue = a.MaxValue,
             type = a.AnimationType.ToString(), from = values[0], to = values.Length > 1 ? values[^1] : (double?)null,
             frames, usesPoints,
-            span = a.AnimationType == AnimationType.反復移動 ? a.Span : (double?)null,
+            span = UsesSpan(a.AnimationType) ? a.Span : (double?)null,
             isQuadratic = UsesBezier(a.AnimationType) ? a.Bezier.IsQuadratic : (bool?)null,
             bezierPoints = UsesBezier(a.AnimationType) ? a.Bezier.Points.Select(p => new
             {
@@ -161,15 +201,12 @@ internal sealed partial class TimelineEditor
         double Value(JsonElement field)
         {
             double v = ReadDouble("Value", field);
-            return v >= a.MinValue && v <= a.MaxValue ? v : throw new ArgumentException("Value outside animation limits.");
+            return v >= a.MinValue && v <= a.MaxValue ? v : throw new ArgumentException($"Value {v} is outside animation limits [{a.MinValue}, {a.MaxValue}].");
         }
         static Dictionary<string, JsonElement> Pair(JsonElement element, string second)
         {
-            if (element.ValueKind == JsonValueKind.Object)
-            {
-                var fields = element.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.OrdinalIgnoreCase);
-                if (fields.Count == 2 && fields.ContainsKey("Frame") && fields.ContainsKey(second)) return fields;
-            }
+            var fields = ReadObjectMap(element, $"Expected {{Frame,{second}}}.");
+            if (fields.Count == 2 && fields.ContainsKey("Frame") && fields.ContainsKey(second)) return fields;
             throw new ArgumentException($"Expected {{Frame,{second}}}.");
         }
 
@@ -201,15 +238,30 @@ internal sealed partial class TimelineEditor
             type = Enum.Parse<AnimationType>(name, true);
         }
         double? span = patch.Remove("Span", out var period) ? ReadDouble("Span", period) : null;
-        if (span.HasValue && (type != AnimationType.反復移動 || span <= 0))
-            throw new ArgumentException("Span requires 反復移動 and a positive period in seconds.");
+        if (span.HasValue)
+        {
+            if (type == AnimationType.反復移動)
+            {
+                if (span <= 0) throw new ArgumentException("Span requires a positive period in seconds for 反復移動.");
+            }
+            else if (type == AnimationType.ランダム移動)
+            {
+                if (span < 0) throw new ArgumentException("Span requires a nonnegative interval in seconds for ランダム移動.");
+            }
+            else
+            {
+                throw new ArgumentException("Span requires 反復移動 (> 0) or ランダム移動 (>= 0) in seconds.");
+            }
+        }
         bool? quadratic = patch.Remove("IsQuadratic", out var order) ? ReadBool("IsQuadratic", order) : null;
         var curve = ReadCurve(a.Bezier, patch);
         if ((curve != null || quadratic.HasValue) && !UsesBezier(type))
             throw new ArgumentException("Bezier controls require Linear_Bezier or Interpolation_Bezier.");
 
         double? from = patch.Remove("From", out var start) ? Value(start) : null;
-        double? to = patch.Remove("To", out var end) ? Value(end) : null;
+        double? to = patch.Remove("To", out var end)
+            ? (type == AnimationType.移動量指定 ? ReadDouble("To", end) : Value(end))
+            : null;
         var points = new SortedDictionary<int, double>();
         if (patch.Remove("Points", out var list))
         {

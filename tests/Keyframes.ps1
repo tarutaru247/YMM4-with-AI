@@ -1,4 +1,4 @@
-# Run on a disposable, empty timeline with EditTimeline enabled.
+﻿# Run on a disposable, empty timeline with EditTimeline enabled.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][int]$ProcessId,
@@ -91,4 +91,33 @@ $x = Read-Track X
 if ($x.type -ne 'Linear_Bezier' -or $x.from -ne -400 -or $x.isQuadratic -or
     $x.bezierPoints[0].controlPoint2[1] -ne 1) { throw 'Curve changed after invalid patch' }
 Set-Track Y @{Span=1}
-'Keyframes, Bezier and repeat period: PASS'
+
+# Track filtering: non-animatable PlaybackRate2 on TextItem and JsonIgnore tracks on EffectItem/CircleShape
+$textTracks = (& $bridge get-animation @target -ItemId $id | ConvertFrom-Json).result.properties
+if ($textTracks -contains 'PlaybackRate2') { throw 'TextItem exposed non-animatable PlaybackRate2' }
+$lowerX = (& $bridge get-animation @target -ItemId $id -PropertyName 'x' | ConvertFrom-Json).result
+if ($lowerX.propertyName -cne 'X' -or $null -eq $lowerX.minValue -or $null -eq $lowerX.maxValue) {
+    throw 'PropertyName normalization or minValue/maxValue missing'
+}
+$fxItem = (& $bridge add-item @target -Kind effect -Frame 300 -Layer 0 -Length 60 | ConvertFrom-Json).result
+$fxTracks = (& $bridge get-animation @target -ItemId $fxItem.itemId | ConvertFrom-Json).result.properties
+if ($fxTracks -contains 'Zoom' -or $fxTracks -contains 'PlaybackRate2') {
+    throw "EffectItem exposed ignored/non-animatable tracks: $($fxTracks -join ',')"
+}
+
+# 移動量指定 with negative delta on non-negative property (Opacity: 0..100)
+Set-Track Opacity @{ Type='移動量指定'; From=100; To=-2.5 }
+$op = Read-Track Opacity
+if ($op.type -ne '移動量指定' -or $op.from -ne 100 -or $op.to -ne -2.5) { throw 'MoveAmount negative To' }
+
+# ランダム移動 with Span >= 0
+Set-Track Y @{ Type='ランダム移動'; From=-50; To=50; Span=0.5 }
+$ry = Read-Track Y
+if ($ry.type -ne 'ランダム移動' -or $ry.span -ne 0.5) { throw 'Random Span=0.5' }
+Set-Track Y @{ Span=0 }
+if ((Read-Track Y).span -ne 0) { throw 'Random Span=0' }
+$negRandRejected = $false
+try { Set-Track Y @{ Span=-0.1 } } catch { $negRandRejected = $true }
+if (!$negRandRejected) { throw 'Negative Span accepted for ランダム移動' }
+
+'Keyframes, Bezier, MoveAmount, Random and track filtering: PASS'

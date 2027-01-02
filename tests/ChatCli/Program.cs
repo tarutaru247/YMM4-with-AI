@@ -109,12 +109,14 @@ void CheckAccess(string json, bool expected)
     if (!expected) throw new Exception("Unexpected grant: " + json);
 }
 CheckAccess("""{"command":"timeline"}""", true);
+CheckAccess("""{"command":"get-animation"}""", true);
 CheckAccess("""{"command":"snapshots"}""", true);
 CheckAccess("""{"command":"capture-preview"}""", true);
 CheckAccess("""{"command":"export-audio"}""", true);
-CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"get-item"}]}""", true);
-foreach (var forbidden in new[]{"add-text","delete","save-as","play","export-video","snapshot","rollback","reply-instruction","instructions","wait-instruction","shell"})
+CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"get-item"},{"command":"get-animation"}]}""", true);
+foreach (var forbidden in new[]{"add-text","set-animation","delete","save-as","play","export-video","snapshot","rollback","reply-instruction","instructions","wait-instruction","shell"})
     CheckAccess(JsonSerializer.Serialize(new {command=forbidden}), false);
+CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"set-animation"}]}""", false);
 CheckAccess("""{"command":"batch","commands":[{"command":"timeline"},{"command":"delete"}]}""", false);
 CheckAccess("""{"command":"timeline","Command":"delete"}""", false);
 CheckAccess("""{"command":"batch","commands":[{"command":"batch"}]}""", false);

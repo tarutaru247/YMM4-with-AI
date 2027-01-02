@@ -450,7 +450,7 @@ internal static class BridgeServer
                 var app = Application.Current
                     ?? throw new InvalidOperationException("YMM4 is starting.");
                 var operation = await app.Dispatcher.InvokeAsync(
-                    () => ExecuteAsync(app, request), DispatcherPriority.Normal, execTimeout.Token);
+                    () => ExecuteAsync(app, request, execTimeout.Token), DispatcherPriority.Normal, execTimeout.Token);
                 result = await operation;
             }
 
@@ -604,21 +604,60 @@ internal static class BridgeServer
 
     private static string ResolveBatchItemRef(JsonElement element, Guid?[] previousIds, int currentIndex)
     {
-        if (!element.TryGetProperty("itemId", out var idProp) || idProp.ValueKind != JsonValueKind.String)
-            return element.GetRawText();
+        Guid ResolveToken(string text)
+        {
+            if (!int.TryParse(text[1..], out int refIndex) || refIndex < 0 || refIndex >= currentIndex)
+                throw new ArgumentException($"Invalid itemId reference '{text}' at batch index {currentIndex}.");
+            if (previousIds[refIndex] is not Guid resolvedGuid)
+                throw new ArgumentException($"Batch step {refIndex} did not produce an itemId for reference '{text}' at index {currentIndex}.");
+            return resolvedGuid;
+        }
 
-        var text = idProp.GetString();
-        if (string.IsNullOrEmpty(text) || text[0] != '$')
-            return element.GetRawText();
+        string? itemIdKey = null;
+        string? itemIdRef = null;
+        string? itemIdsKey = null;
+        JsonElement itemIdsVal = default;
 
-        if (!int.TryParse(text[1..], out int refIndex) || refIndex < 0 || refIndex >= currentIndex)
-            throw new ArgumentException($"Invalid itemId reference '{text}' at batch index {currentIndex}.");
-        if (previousIds[refIndex] is not Guid resolvedGuid)
-            throw new ArgumentException($"Batch step {refIndex} did not produce an itemId for reference '{text}' at index {currentIndex}.");
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, "itemId", StringComparison.OrdinalIgnoreCase) &&
+                prop.Value.ValueKind == JsonValueKind.String &&
+                prop.Value.GetString() is { Length: > 0 } s && s[0] == '$')
+            {
+                itemIdKey = prop.Name;
+                itemIdRef = s;
+            }
+            else if (string.Equals(prop.Name, "itemIds", StringComparison.OrdinalIgnoreCase) &&
+                prop.Value.ValueKind == JsonValueKind.Array &&
+                prop.Value.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && e.GetString() is { Length: > 0 } t && t[0] == '$'))
+            {
+                itemIdsKey = prop.Name;
+                itemIdsVal = prop.Value;
+            }
+        }
+
+        if (itemIdKey is null && itemIdsKey is null)
+            return element.GetRawText();
 
         var dict = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(element.GetRawText(), Json)
             ?? throw new ArgumentException($"Invalid command object at index {currentIndex}.");
-        dict["itemId"] = JsonSerializer.SerializeToElement(resolvedGuid, Json);
+
+        if (itemIdKey is not null && itemIdRef is not null)
+            dict[itemIdKey] = JsonSerializer.SerializeToElement(ResolveToken(itemIdRef), Json);
+
+        if (itemIdsKey is not null)
+        {
+            var resolvedList = new List<JsonElement>();
+            foreach (var entry in itemIdsVal.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } t && t[0] == '$')
+                    resolvedList.Add(JsonSerializer.SerializeToElement(ResolveToken(t), Json));
+                else
+                    resolvedList.Add(entry);
+            }
+            dict[itemIdsKey] = JsonSerializer.SerializeToElement(resolvedList, Json);
+        }
+
         return JsonSerializer.Serialize(dict, Json);
     }
 
