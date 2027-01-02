@@ -288,16 +288,25 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
             ?? throw new InvalidOperationException("YMM4 did not add the requested media.");
 
         bool modified = false;
-        if (request.Length is int targetLength && targetLength != item.Length)
+        try
         {
-            timeline.SelectItems([item]);
-            timeline.ChangeSelectedAndGroupedItemsLength(targetLength - item.Length, head: false, NeighborAffectMode.None);
-            modified = true;
+            if (request.Length is int targetLength && targetLength != item.Length)
+            {
+                timeline.SelectItems([item]);
+                timeline.ChangeSelectedAndGroupedItemsLength(targetLength - item.Length, head: false, NeighborAffectMode.None);
+                modified = true;
+            }
+            if (request.Properties is { Count: > 0 })
+            {
+                ApplyItemProperties(item, request.Properties);
+                modified = true;
+            }
         }
-        if (request.Properties is { Count: > 0 })
+        catch
         {
-            ApplyItemProperties(item, request.Properties);
-            modified = true;
+            timeline.DeleteItems([item]);
+            History.Record();
+            throw;
         }
         if (modified)
             History.Record();
@@ -310,6 +319,7 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
         int frame = NonnegativeFrame(request.Frame);
         int layer = ValidLayer(request.Layer);
         string serif = RequireText(request.Text);
+        string? customHatsuon = !string.IsNullOrWhiteSpace(request.Hatsuon) ? RequireText(request.Hatsuon) : null;
         var character = FindCharacter(request.CharacterName);
 
         var previous = new HashSet<IItem>(timeline.Items, ReferenceEqualityComparer.Instance);
@@ -320,19 +330,28 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
             ?? throw new InvalidOperationException("YMM4 did not add the requested voice item.");
 
         bool modified = false;
-        if (!string.IsNullOrWhiteSpace(request.Hatsuon))
+        try
         {
-            item.Hatsuon = RequireText(request.Hatsuon);
-            item.ClearVoiceCache();
-            item.Pronounce = null!;
-            await item.CreateVoiceFileAsync();
-            SyncVoiceLength(item);
-            modified = true;
+            if (customHatsuon is not null)
+            {
+                item.Hatsuon = customHatsuon;
+                item.ClearVoiceCache();
+                item.Pronounce = null!;
+                await item.CreateVoiceFileAsync();
+                SyncVoiceLength(item);
+                modified = true;
+            }
+            if (request.Properties is { Count: > 0 })
+            {
+                ApplyItemProperties(item, request.Properties);
+                modified = true;
+            }
         }
-        if (request.Properties is { Count: > 0 })
+        catch
         {
-            ApplyItemProperties(item, request.Properties);
-            modified = true;
+            timeline.DeleteItems([item]);
+            History.Record();
+            throw;
         }
         if (modified)
             History.Record();
@@ -348,6 +367,31 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
             throw new ArgumentException("Supply a positive length within the timeline range.");
 
         string kind = (request.Kind ?? string.Empty).Trim().ToLowerInvariant();
+        if (kind is not ("shape" or "effect" or "group" or "transition" or "scene" or "framebuffer" or "tachie" or "face"))
+            throw new ArgumentException("Kind must be one of: shape, effect, group, transition, scene, framebuffer, tachie, face.");
+
+        // Validate optional type/scene/character references BEFORE adding an item so failures leave no orphan item.
+        if (!string.IsNullOrWhiteSpace(request.ShapeType))
+        {
+            if (kind is not ("shape" or "effect"))
+                throw new ArgumentException($"ShapeType is only valid for Kind 'shape' or 'effect', not '{kind}'.");
+            _ = FindShapePlugin(request.ShapeType);
+        }
+        if (!string.IsNullOrWhiteSpace(request.TransitionType))
+        {
+            if (kind != "transition")
+                throw new ArgumentException($"TransitionType is only valid for Kind 'transition', not '{kind}'.");
+            _ = FindTransitionPlugin(request.TransitionType);
+        }
+        Guid? resolvedSceneId = null;
+        if (!string.IsNullOrWhiteSpace(request.SceneName))
+        {
+            if (kind != "scene")
+                throw new ArgumentException("SceneName is only valid for Kind 'scene'.");
+            resolvedSceneId = ResolveSceneId(request.SceneName);
+        }
+        Character? tachieChar = kind is "tachie" or "face" ? FindCharacter(request.CharacterName) : null;
+
         var previous = new HashSet<IItem>(timeline.Items, ReferenceEqualityComparer.Instance);
 
         switch (kind)
@@ -371,47 +415,52 @@ internal sealed partial class TimelineEditor(object editor, TimelineViewModel vi
                 AddFrameBufferMethod.Invoke(Model, [frame, layer]);
                 break;
             case "tachie":
-                AddTachieMethod.Invoke(Model, [frame, layer, FindCharacter(request.CharacterName)]);
+                AddTachieMethod.Invoke(Model, [frame, layer, tachieChar!]);
                 break;
             case "face":
-                AddFaceMethod.Invoke(Model, [frame, layer, FindCharacter(request.CharacterName)]);
+                AddFaceMethod.Invoke(Model, [frame, layer, tachieChar!]);
                 break;
-            default:
-                throw new ArgumentException("Kind must be one of: shape, effect, group, transition, scene, framebuffer, tachie, face.");
         }
 
         var item = timeline.Items.FirstOrDefault(i => !previous.Contains(i))
             ?? throw new InvalidOperationException($"YMM4 did not add the requested {kind} item.");
 
         bool modified = false;
-        if (request.Length is int targetLength && targetLength != item.Length)
+        try
         {
-            item.Length = targetLength;
-            modified = true;
-        }
+            if (request.Length is int targetLength && targetLength != item.Length)
+            {
+                item.Length = targetLength;
+                modified = true;
+            }
 
-        if (!string.IsNullOrWhiteSpace(request.ShapeType))
-        {
-            SetShapeType(item, request.ShapeType);
-            modified = true;
-        }
-        if (!string.IsNullOrWhiteSpace(request.TransitionType))
-        {
-            SetTransitionType(item, request.TransitionType);
-            modified = true;
-        }
-        if (!string.IsNullOrWhiteSpace(request.SceneName))
-        {
-            if (item is not SceneItem sceneItem)
-                throw new ArgumentException("SceneName is only valid for Kind 'scene'.");
-            sceneItem.SceneId = ResolveSceneId(request.SceneName);
-            modified = true;
-        }
+            if (!string.IsNullOrWhiteSpace(request.ShapeType))
+            {
+                SetShapeType(item, request.ShapeType);
+                modified = true;
+            }
+            if (!string.IsNullOrWhiteSpace(request.TransitionType))
+            {
+                SetTransitionType(item, request.TransitionType);
+                modified = true;
+            }
+            if (resolvedSceneId is Guid sceneId && item is SceneItem sceneItem)
+            {
+                sceneItem.SceneId = sceneId;
+                modified = true;
+            }
 
-        if (request.Properties is { Count: > 0 })
+            if (request.Properties is { Count: > 0 })
+            {
+                ApplyItemProperties(item, request.Properties);
+                modified = true;
+            }
+        }
+        catch
         {
-            ApplyItemProperties(item, request.Properties);
-            modified = true;
+            timeline.DeleteItems([item]);
+            History.Record();
+            throw;
         }
 
         if (modified)
